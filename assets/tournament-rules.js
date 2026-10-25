@@ -48,12 +48,17 @@
     const numeric = numericQuestion(q);
     if (!numeric) return null;
     const answer = String(numeric.answer), value = numericValue(answer), choices = [answer];
+    const add = (candidate, label = String(candidate).replace(".", ",")) => {
+      if (choices.length < 4 && candidate !== null && !choices.some(c => numericValue(c) === candidate)) choices.push(label);
+    };
+    // Önce sorunun kendi çeldiricileri (işaret/işlem karışıklığı), sonra ters işaretlisi.
+    for (const d of q.distractors || []) add(Number(d));
+    if (value !== 0) add(-value);
     const offsets = root.MatGames.shuffle(Math.random, [1,-1,2,-2,3,-3,5,-5,10]);
     for (const delta of offsets) {
       const candidate = Number((value + delta).toFixed(6));
       if (value >= 0 && candidate < 0) continue;
-      if (!choices.some(c => numericValue(c) === candidate)) choices.push(String(candidate).replace(".", ","));
-      if (choices.length === 4) break;
+      add(candidate);
     }
     return {...numeric, kind:"mc", answer, choices:root.MatGames.shuffle(Math.random, choices)};
   }

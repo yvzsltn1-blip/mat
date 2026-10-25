@@ -14,14 +14,17 @@
     return {kind:'num',prompt,answer,explain,hint,unit,scene:scene(html||card(prompt))};
   }
   const Q=(prompt,a,b,explain,html)=>({...C(prompt,frac(a,b),[frac(-a,b),frac(a+b,b),frac(a-b,b),frac(a+2*b,b)],explain,html,'İşareti belirle; gerekiyorsa ortak payda bul ve sonucu sadeleştir.'),numericAnswer:frac(a,b)});
+  // İşaret ve işlem karışıklığından doğan çeldiriciler (40 yerine −40, 14, −14 gibi).
+  const S=(q,wrongs)=>{const a=Number(q.numericAnswer??q.answer),w=[...new Set(wrongs)].filter(x=>x!==a);
+    return q.kind==='mc'?{...q,choices:[...new Set([q.answer,...w.map(fmt),...q.choices])].slice(0,4)}:{...q,distractors:w};};
   const builders={};
   // n her sabit bankada konu/seviye boyunca farklıdır; k aynı seviyede çeşitlenir.
   builders.tamsayilar=(l,n,k)=>[
-    ()=>N(`Deniz seviyesinin ${n} m altındaki aracın tam sayı ile konumu nedir?`,-n,`Deniz seviyesi 0; aşağı yön negatif: −${n} m.`,F.number([-n,0,n])),
-    ()=>N(`−${n}. kattan ${n+k} kat yükselen asansör hangi kata gelir?`,k,`−${n} + ${n+k} = ${k}.`,card(`Başlangıç: −${n}`,`Yukarı: ${n+k} kat`)),
-    ()=>N(`${n} sayısının karşıtının ${l>=3?'karşıtı':'kendisi'} nedir?`,l>=3?n:-n,l>=3?`İki kez karşıt alınca başlangıca dönülür: ${n}.`:`Karşıt sayı −${n} olur.`,card(`Sayı: ${n}`)),
+    ()=>S(N(`Deniz seviyesinin ${n} m altındaki aracın tam sayı ile konumu nedir?`,-n,`Deniz seviyesi 0; aşağı yön negatif: −${n} m.`,F.number([-n,0,n])),[n,-n-1,n+1]),
+    ()=>S(N(`−${n}. kattan ${n+k} kat yükselen asansör hangi kata gelir?`,k,`−${n} + ${n+k} = ${k}.`,card(`Başlangıç: −${n}`,`Yukarı: ${n+k} kat`)),[-k,2*n+k,-2*n-k]),
+    ()=>S(N(`${n} sayısının karşıtının ${l>=3?'karşıtı':'kendisi'} nedir?`,l>=3?n:-n,l>=3?`İki kez karşıt alınca başlangıca dönülür: ${n}.`:`Karşıt sayı −${n} olur.`,card(`Sayı: ${n}`)),[l>=3?-n:n]),
     ()=>N(`−${n} ile ${n+k} arasında, uçlar hariç kaç tam sayı vardır?`,2*n+k-1,`Farktan 1 çıkar: ${n+k} − (−${n}) − 1 = ${2*n+k-1}.`,F.number([-n,0,n+k])),
-    ()=>N(`Bir yerin sıcaklığı −${n} °C. ${l<3?k:n+k} °C düşerse yeni sıcaklık kaç °C olur?`,-n-(l<3?k:n+k),`Düşüş çıkarılır: −${n} − ${l<3?k:n+k} = ${-n-(l<3?k:n+k)}.`,card(`Başlangıç: −${n} °C`,`Düşüş: ${l<3?k:n+k} °C`))
+    ()=>{const d=l<3?k:n+k;return S(N(`Bir yerin sıcaklığı −${n} °C. ${d} °C düşerse yeni sıcaklık kaç °C olur?`,-n-d,`Düşüş çıkarılır: −${n} − ${d} = ${-n-d}.`,card(`Başlangıç: −${n} °C`,`Düşüş: ${d} °C`)),[n+d,d-n,n-d]);}
   ];
   builders.rasyonel=(l,n,k)=>[
     ()=>Q(`−${n*k}/${(n+1)*k} kesrini sadeleştir.`, -n,n+1,`Pay ve paydayı ${k} ile böl: ${frac(-n,n+1)}.`,card(`−${n*k} / ${(n+1)*k}`)),
@@ -31,10 +34,10 @@
     ()=>Q(`Sayı doğrusu 0 ile 1 arasında ${n+k} eş parçaya ayrılıyor. Sıfırdan sola ${n} adım giden nokta hangi sayıdır?`,-n,n+k,`Her adım 1/${n+k}; sola ${n} adım: ${frac(-n,n+k)}.`,card(`Birim aralık: ${n+k} eş parça`,`Yön: sol · Adım: ${n}`))
   ];
   builders.mutlakdeger=(l,n,k)=>[
-    ()=>N(`|−${n}| kaçtır?`,n,`−${n}'nin sıfıra uzaklığı ${n}.`,F.number([-n,0,n])),
-    ()=>N(`|${k} − ${n+k}| kaçtır?`,n,`İçerisi −${n}; mutlak değeri ${n}.`,card(`|${k} − ${n+k}|`)),
+    ()=>S(N(`|−${n}| kaçtır?`,n,`−${n}'nin sıfıra uzaklığı ${n}.`,F.number([-n,0,n])),[-n]),
+    ()=>S(N(`|${k} − ${n+k}| kaçtır?`,n,`İçerisi −${n}; mutlak değeri ${n}.`,card(`|${k} − ${n+k}|`)),[-n,n+2*k,-n-2*k]),
     ()=>N(`Hedef ${n*10} g, ölçülen ${n*10-k} g. Hata miktarı kaç gramdır?`,k,`|${n*10-k} − ${n*10}| = ${k} g.`,card(`Hedef ${n*10} g`,`Ölçüm ${n*10-k} g`),'g'),
-    ()=>N(`−${n} ile ${k} arasındaki uzaklık kaç birimdir?`,n+k,`|${k} − (−${n})| = ${n+k}.`,F.number([-n,0,k])),
+    ()=>S(N(`−${n} ile ${k} arasındaki uzaklık kaç birimdir?`,n+k,`|${k} − (−${n})| = ${n+k}.`,F.number([-n,0,k])),[k-n,n-k,-n-k]),
     ()=>N(`|x − ${n}| ≤ ${k} koşulunu sağlayan en büyük tam sayı x kaçtır?`,n+k,`Aralık ${n-k} ile ${n+k}; en büyük ${n+k}.`,card(`Merkez: ${n}`,`Tolerans: ±${k}`))
   ];
   builders.temsiller=(l,n,k)=>[
@@ -52,17 +55,17 @@
     ()=>Q(`${n}/3 ile ${(n+1)*2}/6 sayıları arasına hangisi yerleştirilebilir?`,2*n+1,6,`Alt sınır ${2*n}/6, üst sınır ${2*n+2}/6; arası ${frac(2*n+1,6)}.`,card(`${n}/3 < ? < ${2*n+2}/6`))
   ];
   builders.tamsayiislemler=(l,n,k)=>[
-    ()=>N(`(−${n}) + (${k}) işleminin sonucu nedir?`,k-n,`Farklı işaretli: ${k} − ${n} = ${k-n}.`,card(`−${n} + ${k}`)),
-    ()=>N(`${n} − (−${k}) işleminin sonucu nedir?`,n+k,`Negatifi çıkarma karşıtını ekler: ${n} + ${k} = ${n+k}.`,card(`${n} − (−${k})`)),
-    ()=>N(`(−${n}) × (−${k}) ${l>=3?`− ${n}`:''} kaçtır?`,n*k-(l>=3?n:0),`Aynı işaretlerin çarpımı ${n*k}.${l>=3?` Sonra ${n} çıkar: ${n*k-n}.`:''}`,card(`(−${n}) × (−${k})`,l>=3?`Ardından ${n} çıkar.`:'İşareti belirle.')),
-    ()=>N(`(−${n*k}) ÷ ${k} ${l>=3?`+ ${n+2}`:''} kaçtır?`,l>=3?2:-n,`Bölüm −${n}.${l>=3?` −${n} + ${n+2} = 2.`:''}`,card(`(−${n*k}) ÷ ${k}`,l>=3?`Sonra ${n+2} ekle.`:'Bölen pozitiftir.')),
-    ()=>N(`Bakiye −${n*k} TL. ${n} gün boyunca günde ${k+2} TL yatırılıyor. Son bakiye kaç TL?`,2*n,`−${n*k} + ${n} × ${k+2} = ${2*n}.`,card(`Başlangıç −${n*k} TL`,`${n} gün · ${k+2} TL/gün`),'TL')
+    ()=>S(N(`(−${n}) + (${k}) işleminin sonucu nedir?`,k-n,`Farklı işaretli: ${k} − ${n} = ${k-n}.`,card(`−${n} + ${k}`)),[n-k,-n-k,n+k]),
+    ()=>S(N(`${n} − (−${k}) işleminin sonucu nedir?`,n+k,`Negatifi çıkarma karşıtını ekler: ${n} + ${k} = ${n+k}.`,card(`${n} − (−${k})`)),[n-k,k-n,-n-k]),
+    ()=>S(N(`(−${n}) × (−${k}) ${l>=3?`− ${n}`:''} kaçtır?`,n*k-(l>=3?n:0),`Aynı işaretlerin çarpımı ${n*k}.${l>=3?` Sonra ${n} çıkar: ${n*k-n}.`:''}`,card(`(−${n}) × (−${k})`,l>=3?`Ardından ${n} çıkar.`:'İşareti belirle.')),l>=3?[-n*k-n,-n*k+n,n*k+n]:[-n*k,n+k,-n-k]),
+    ()=>S(N(`(−${n*k}) ÷ ${k} ${l>=3?`+ ${n+2}`:''} kaçtır?`,l>=3?2:-n,`Bölüm −${n}.${l>=3?` −${n} + ${n+2} = 2.`:''}`,card(`(−${n*k}) ÷ ${k}`,l>=3?`Sonra ${n+2} ekle.`:'Bölen pozitiftir.')),l>=3?[-2,-2*n-2,2*n+2]:[n,n*k*k,-n*k*k]),
+    ()=>S(N(`Bakiye −${n*k} TL. ${n} gün boyunca günde ${k+2} TL yatırılıyor. Son bakiye kaç TL?`,2*n,`−${n*k} + ${n} × ${k+2} = ${2*n}.`,card(`Başlangıç −${n*k} TL`,`${n} gün · ${k+2} TL/gün`),'TL'),[-2*n,2*n*k+2*n,-2*n*k-2*n])
   ];
   builders.rasyonelislemler=(l,n,k)=>[
     ()=>Q(`${n}/3 − ${n+1}/6 kaçtır?`,n-1,6,`Ortak payda 6: (${2*n} − ${n+1})/6 = ${frac(n-1,6)}.`,card(`${n}/3 − ${n+1}/6`)),
     ()=>Q(`(−${n}/4) × (${k}/3) kaçtır?`,-n*k,12,`İşaret negatif: ${frac(-n*k,12)}.`,card(`(−${n}/4) × (${k}/3)`)),
     ()=>Q(`(${n}/5) ÷ (${k}/10) kaçtır?`,2*n,k,`Tersiyle çarp: (${n}/5) × (10/${k}) = ${frac(2*n,k)}.`,card(`(${n}/5) ÷ (${k}/10)`)),
-    ()=>N(`(−${k})² ${l>=3?`− ${n}`:`+ ${n}`} kaçtır?`,k*k+(l>=3?-n:n),`Parantezli negatifin karesi ${k*k}; sonuç ${k*k+(l>=3?-n:n)}.`,card(`(−${k})²`,l>=3?`${n} çıkar.`:`${n} ekle.`)),
+    ()=>{const s=l>=3?-n:n;return S(N(`(−${k})² ${l>=3?`− ${n}`:`+ ${n}`} kaçtır?`,k*k+s,`Parantezli negatifin karesi ${k*k}; sonuç ${k*k+s}.`,card(`(−${k})²`,l>=3?`${n} çıkar.`:`${n} ekle.`)),[-k*k+s,-k*k-s,k*k-s]);},
     ()=>N(`${n*3} L içecek, 3/4 L şişelere dolduruluyor. Kaç tam şişe dolar?`,n*4,`${n*3} ÷ (3/4) = ${n*3} × (4/3) = ${n*4}.`,card(`${n*3} L`,`Şişe: 3/4 L`),'şişe')
   ];
   builders.cokadimli=(l,n,k)=>[
@@ -1015,7 +1018,7 @@
     if(!id.startsWith('m7-'))return oldArcade(id,rng,d,wantNum);
     const q=generate(id,[1,3,5][d-1]||3,rng);
     const answer=q.answer;
-    const choices=q.choices||G.shuffle(rng,[answer,answer+1,answer+2,answer+3].map(String));
+    const choices=q.choices||G.shuffle(rng,[...new Set([answer,...(q.distractors||[]).map(Number),answer+1,answer+2,answer+3])].slice(0,4).map(String));
     return {prompt:q.prompt,svg:q.scene.html,answer,choices,unit:q.unit||'',numeric:q.kind==='num',explain:q.explain};
   };
   root.MatArcadeGen.topics.push(...topics.map(t=>t.id));
