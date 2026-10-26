@@ -188,6 +188,12 @@ assert.equal(legacy.data.rounds[0][0].scores[0],1);assert.equal(legacy.data.sett
   hall.click('setup');hall.remount();assert(hall.host.innerHTML.includes('data-setup'));hall.api.home();hall.remount();assert(hall.host.innerHTML.includes('tr-hall-start'));
   const empty=harness(3);empty.api.mount(empty.host,empty.context);
   assert(empty.host.innerHTML.includes('Henüz şampiyon yok'));assert(!empty.host.innerHTML.includes('SON ŞAMPİYON'));}
+// A finished tournament stays on the champion screen while the teacher is there; entering the screen again opens the hall.
+{const f=harness(2),seen=[];f.context.log=(t,e)=>seen.push(e.type);f.start();f.draw();
+  for(let i=0;i<6&&f.data.stage!=='champion';i++){f.click('question');f.submit(0);}
+  assert.equal(f.data.stage,'champion');f.remount();assert.equal(f.data.stage,'champion');assert(f.host.innerHTML.includes('tr-trophy'));
+  f.api.unmount();f.api.home();f.api.mount(f.host,f.context);assert.equal(f.data,null);assert(f.host.innerHTML.includes('tr-hall-start'));assert.equal(seen.at(-1),'end');
+  const run=harness(4);run.start();run.draw();run.click('question');run.api.unmount();run.api.home();run.api.mount(run.host,run.context);assert.equal(run.data.mode,'duel');assert.notEqual(run.data,null);}
 // The award carries the topic, so the hall can show where the latest title was won.
 {const w=harness(2);let args;const count=w.context.award;w.context.award=(...a)=>{args=a;count();};w.start();w.draw();
   for(let i=0;i<6&&w.data.stage!=='champion';i++){w.click('question');w.submit(0);}

@@ -4,6 +4,8 @@
   let host, ctx, timer, drawTimer, started = 0, baseline = 0, treeRound = null, sheet = null;
   // Without a running tournament the class's hall of champions opens first; its button leads to setup.
   let setupOpen = false;
+  // Set when the teacher opens the tournament screen: a finished tournament is closed then, so the hall shows its champion.
+  let closeFinished = false;
   // Students the teacher removed on the setup screen (e.g. not in class today).
   const excluded = new Set();
   const entrants = () => ctx.students().filter(p => !excluded.has(p.id));
@@ -445,9 +447,11 @@
   root.MatTournament = {
     unmount() { sheet = null; if (ctx && host) pause(); document.body?.classList.remove("tournament-question", "tournament-hall"); host = null; ctx = null; },
     // Entering the tournament screen opens the hall again, not a setup form left open earlier.
-    home() { setupOpen = false; },
+    home() { setupOpen = false; closeFinished = true; },
     mount(el, context) {
       host=el;ctx=context;stop();
+      if(closeFinished && current()?.stage==="champion"){log("end",{reason:"ekrandan çıkıldı",stage:"champion",champion:playerName(current().champion)});ctx.save(null);}
+      closeFinished=false;
       const t=current();migrate(t);
       if (t?.stage === "question") {t.elapsed=Math.min(limit(),(t.elapsed||0)+Math.max(0,Date.now()-(t.startedAt||Date.now())));t.stage="paused";}
       if (t?.stage === "drawing") t.stage="ready";
