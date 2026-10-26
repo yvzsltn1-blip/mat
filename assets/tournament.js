@@ -2,6 +2,8 @@
   "use strict";
   const R = root.MatTournamentRules;
   let host, ctx, timer, drawTimer, started = 0, baseline = 0, treeRound = null, sheet = null;
+  // Without a running tournament the class's hall of champions opens first; its button leads to setup.
+  let setupOpen = false;
   // Students the teacher removed on the setup screen (e.g. not in class today).
   const excluded = new Set();
   const entrants = () => ctx.students().filter(p => !excluded.has(p.id));
@@ -18,6 +20,10 @@
   const settings = () => current().settings[phaseKey()];
   // Göz kararı keeps its time limit in overtime: the question waits for both estimates.
   const limit = () => current().mode === "duel" && match()?.overtime && !settings().eye ? Infinity : settings().seconds * 1000;
+  // Kayıt defteri: ekranda gösterilmez, antrenmanda da tutulur; yönetici Firestore'dan okur.
+  const log = (type, data = {}) => { const t = current(); if (t) ctx.log?.(t, {type, at: Date.now(), ...data}); };
+  const questionLog = q => ({prompt: q.prompt, answer: q.answer, unit: q.unit || "", topic: q.topic || "", kind: q.kind || "", eye: q.eye || ""});
+  const answerLog = (t, side) => { const a = t.answers[side]; return a ? {given: t.drafts[side] ?? null, ...a} : {given: null, timeout: true}; };
   const deg = v => String(Math.round(v * 100) / 100).replace(".", ",") + "°";
   // Setup values the teacher entered last time (topics and each phase), kept in this browser.
   const STORE = "mat.tournament.setup";
@@ -149,11 +155,13 @@
   function advance(m) {
     const t = current();
     t.message += ` ${playerName(m.winner)} ${phaseKey() === "2" ? "şampiyon oldu!" : "üst tura çıktı!"} (${m.scores.join("–")})`;
+    log("match", {phase: R.phaseName(phaseKey()), players: m.ids.map(playerName), scores: m.scores, winner: playerName(m.winner)});
     if (!t.rounds[t.round].every(x => x.winner)) return;
     const winners = t.rounds[t.round].map(x => x.winner);
     if (winners.length === 1) {
       t.champion = winners[0]; t.stage = "champion";
-      if (!t.awarded) { ctx.award(t.champion, t.practice); t.awarded = true; }
+      log("champion", {winner: playerName(t.champion), practice: !!t.practice});
+      if (!t.awarded) { ctx.award(t.champion, t.practice, {topicName: t.topicName}); t.awarded = true; }
       MatAudio.fanfare(); return;
     }
     t.rounds.push(Array.from({length:winners.length / 2}, (_,i) => R.createMatch(winners.slice(i*2,i*2+2))));
@@ -187,10 +195,12 @@
     if (t.mode === "qualify") {
       const p = t.players[t.results.length];
       t.results.push({id:p.id, ok, ms:ok ? ms : cap, tie:p.tie});
+      log("qualify", {player: p.name, question: questionLog(t.q), given: timeout ? null : t.drafts[side] ?? null, ok, ms: ok ? ms : cap, timeout: !!timeout});
       if (t.results.length === t.players.length) t.stage = "ranking";
     } else {
       const m = match();
       R.recordQuestion(m, ok ? Number(side) : null);
+      log("question", {phase: R.phaseName(phaseKey()), players: m.ids.map(playerName), question: questionLog(t.q), answers: [0, 1].map(i => answerLog(t, i)), scores: m.scores, overtime: !!m.overtime});
       if (m.winner) advance(m);
       else if (m.overtime) t.message += " Beraberlik: süresiz uzatma. İlk doğru cevap kazandırır.";
       else t.message += ` ${m.questions}/3 soru tamamlandı. Skor ${m.scores.join("–")}.`;
@@ -217,10 +227,12 @@
     if (!m) {
       const p = t.players[t.results.length], a = t.answers[0];
       t.results.push({id:p.id, ok:!!a, err:a ? a.err : null, ms:a ? a.ms : cap, tie:p.tie});
+      log("qualify", {player: p.name, question: questionLog(t.q), guess: a ? a.guess : null, err: a ? a.err : null, ms: a ? a.ms : cap, timeout: !a});
       if (t.results.length === t.players.length) t.stage = "ranking";
     } else {
       const win = R.eyeWinner(t.answers[0], t.answers[1]);
       R.recordQuestion(m, win);
+      log("question", {phase: R.phaseName(phaseKey()), players: m.ids.map(playerName), question: questionLog(t.q), answers: [0, 1].map(i => answerLog(t, i)), scores: m.scores, overtime: !!m.overtime});
       t.message += win === null ? " Bu soru berabere." : ` ${playerName(m.ids[win])} soruyu aldı${t.answers[0] && t.answers[1] && t.answers[0].err === t.answers[1].err ? " (fark eşit, daha hızlı cevap verdi)" : ""}.`;
       if (m.winner) advance(m);
       else if (m.overtime) t.message += " Beraberlik: uzatma sorusu. Soruyu alan kazanır.";
@@ -303,12 +315,34 @@
   }
   function paintSetup() {
     const all = ctx.students(), players = all.filter(p => !excluded.has(p.id)), cut = R.bracketSize(players.length);
-    host.innerHTML = `<section class="tr-hero tr-hero-compact"><div><span class="tr-kicker">SINIFIN BÜYÜK BULUŞMASI</span><h1>Şampiyonlar Turnuvası <span>✦</span></h1><p>Keşfet. Eşleş. Kapış. Yıldızını kazan.</p></div><div class="tr-steps"><span>01 · ${players.length === cut ? "Doğrudan kura" : "Hız elemeleri"}</span><span>02 · Üç soruluk maç</span><span>03 · Beraberlikte uzatma</span><span>★ × 3 = 🏆</span></div></section><div class="tr-setup"><section class="tr-card"><h2>Turnuvayı hazırla</h2><form data-setup>${topicRange()}<p class="tr-format-note">${players.length < 2 ? "En az iki öğrenci gerekir." : players.length === cut ? `${players.length} öğrenci · Eleme yok. Doğrudan ${R.phaseName(String(cut)).toLocaleLowerCase("tr")} kurası.` : `${players.length} öğrenci · İlk ${cut} ilerler, ${players.length-cut} öğrenci elenir.`}</p>${settingsFields(withRemembered(R.defaults(players.length)))}<p class="fine">Göz kararı işaretli turda öğrenciler açıyı tahmin edip derece yazar; gerçeğe en yakın olan önde olur, fark eşitse hızlı olan geçer.</p><p class="fine">Elemede önce doğruluk, sonra 0,01 saniye hassasiyetinde süre sıralanır. Yanlış/boş cevaplar sona kalır. Tam eşitlikte başlangıç kurası geçerlidir.</p><p class="fine">Maçta 2 puana ulaşan hemen kazanır. Yanlış/boş sorular dahil 3 soru sonunda önde olan ilerler. Beraberlikte süre sınırı kalkar; ilk doğru cevap kazanır. İki yanlış olursa yeni uzatma sorusu açılır.</p>${ctx.practice() ? '<p class="note">Antrenman açık: yıldız ve kupa verilmez.</p>' : ""}<button class="solid big" ${players.length < 2 ? "disabled" : ""}>Turnuvayı başlat →</button><p data-message role="alert"></p></form></section><section class="tr-card"><h2>Katılımcılar <small>${players.length}${players.length < all.length ? ` / ${all.length}` : ""}</small></h2><div class="tr-roster tr-pick">${all.map(p => `<label class="${excluded.has(p.id) ? "tr-out" : ""}"><input type="checkbox" data-roster="${esc(p.id)}" ${excluded.has(p.id) ? "" : "checked"}><span>${esc(p.name)}</span><b>★ ${p.tournamentStars || 0} · 🏆 ${Math.floor((p.tournamentStars || 0)/3)}</b></label>`).join("") || "Sınıf yönetiminden öğrenci ekleyin."}</div><p class="fine">Sınıfta olmayan öğrencinin işaretini kaldırarak onu turnuvadan çıkarın. Yoklamada bulunmayan öğrenciler zaten katılmaz. Her 3 şampiyonluk yıldızı bir kupa kazandırır.</p></section></div>`;
+    host.innerHTML = `<section class="tr-hero tr-hero-compact"><div><button type="button" class="soft tr-hall-back" data-t="hall">← Şampiyonlar Kürsüsü</button><span class="tr-kicker">SINIFIN BÜYÜK BULUŞMASI</span><h1>Şampiyonlar Turnuvası <span>✦</span></h1><p>Keşfet. Eşleş. Kapış. Yıldızını kazan.</p></div><div class="tr-steps"><span>01 · ${players.length === cut ? "Doğrudan kura" : "Hız elemeleri"}</span><span>02 · Üç soruluk maç</span><span>03 · Beraberlikte uzatma</span><span>★ × 3 = 🏆</span></div></section><div class="tr-setup"><section class="tr-card"><h2>Turnuvayı hazırla</h2><form data-setup>${topicRange()}<p class="tr-format-note">${players.length < 2 ? "En az iki öğrenci gerekir." : players.length === cut ? `${players.length} öğrenci · Eleme yok. Doğrudan ${R.phaseName(String(cut)).toLocaleLowerCase("tr")} kurası.` : `${players.length} öğrenci · İlk ${cut} ilerler, ${players.length-cut} öğrenci elenir.`}</p>${settingsFields(withRemembered(R.defaults(players.length)))}<p class="fine">Göz kararı işaretli turda öğrenciler açıyı tahmin edip derece yazar; gerçeğe en yakın olan önde olur, fark eşitse hızlı olan geçer.</p><p class="fine">Elemede önce doğruluk, sonra 0,01 saniye hassasiyetinde süre sıralanır. Yanlış/boş cevaplar sona kalır. Tam eşitlikte başlangıç kurası geçerlidir.</p><p class="fine">Maçta 2 puana ulaşan hemen kazanır. Yanlış/boş sorular dahil 3 soru sonunda önde olan ilerler. Beraberlikte süre sınırı kalkar; ilk doğru cevap kazanır. İki yanlış olursa yeni uzatma sorusu açılır.</p>${ctx.practice() ? '<p class="note">Antrenman açık: yıldız ve kupa verilmez.</p>' : ""}<button class="solid big" ${players.length < 2 ? "disabled" : ""}>Turnuvayı başlat →</button><p data-message role="alert"></p></form></section><section class="tr-card"><h2>Katılımcılar <small>${players.length}${players.length < all.length ? ` / ${all.length}` : ""}</small></h2><div class="tr-roster tr-pick">${all.map(p => `<label class="${excluded.has(p.id) ? "tr-out" : ""}"><input type="checkbox" data-roster="${esc(p.id)}" ${excluded.has(p.id) ? "" : "checked"}><span>${esc(p.name)}</span><b>★ ${p.tournamentStars || 0} · 🏆 ${Math.floor((p.tournamentStars || 0)/3)}</b></label>`).join("") || "Sınıf yönetiminden öğrenci ekleyin."}</div><p class="fine">Sınıfta olmayan öğrencinin işaretini kaldırarak onu turnuvadan çıkarın. Yoklamada bulunmayan öğrenciler zaten katılmaz. Her 3 şampiyonluk yıldızı bir kupa kazandırır.</p></section></div>`;
+  }
+  // Hall of champions: most titles (top 5, shared ranks on equal stars) and, smaller, the latest champion.
+  function paintHall() {
+    const all = ctx.students(true), stars = p => p.tournamentStars || 0;
+    const top = all.filter(p => stars(p) > 0).sort((a,b) => stars(b)-stars(a) || a.name.localeCompare(b.name,"tr")).slice(0,5);
+    const rank = p => top.findIndex(x => stars(x) === stars(p)) + 1;
+    const last = all.filter(p => p.tournamentLastWin?.at).sort((a,b) => b.tournamentLastWin.at - a.tournamentLastWin.at)[0];
+    const fx = (n, f) => Array.from({length:n}, (_, i) => f(i)).join("");
+    const rand = (a, b) => (a + Math.random() * (b - a)).toFixed(2);
+    const sparkles = fx(16, () => `<i style="--x:${rand(2,98)}%;--y:${rand(4,96)}%;--d:${rand(0,4)}s;--s:${rand(.6,1.4)}"></i>`);
+    const confetti = last ? fx(40, i => `<i style="--x:${rand(0,100)}%;--r:${rand(-540,540)}deg;--d:${rand(.6,2.2)}s;--t:${rand(2.4,4)}s;--c:${["#ffd24d","#ff8a5b","#7fd6ff","#2fbf86","#c58bff","#fff"][i % 6]}"></i>`) : "";
+    const when = last && new Date(last.tournamentLastWin.at).toLocaleDateString("tr-TR", {day:"numeric", month:"long", year:"numeric"});
+    host.innerHTML = `<section class="tr-hall">
+      <div class="tr-hall-fx" aria-hidden="true"><b class="tr-hall-rays"></b>${sparkles}</div>
+      <header class="tr-hall-head"><span class="tr-kicker">ŞAMPİYONLAR TURNUVASI${ctx.className ? " · " + esc(ctx.className()) : ""}</span><h1>Şampiyonlar Kürsüsü</h1></header>
+      ${top.length ? `<ol class="tr-hall-top">${top.map((p,i) => `<li class="tr-hall-row r${rank(p)}" style="--i:${i}"><span class="tr-rk">${rank(p)}</span><span class="tr-rn">${rank(p) === 1 ? "👑 " : ""}${esc(p.name)}</span><span class="tr-hall-score"><b>★ ${stars(p)}</b><small>şampiyonluk${stars(p) >= 3 ? " · 🏆 " + Math.floor(stars(p)/3) : ""}</small></span></li>`).join("")}</ol>`
+        : `<p class="tr-hall-empty"><span>🏆</span>Henüz şampiyon yok.<br>İlk kupayı kim kaldıracak?</p>`}
+      ${last ? `<div class="tr-hall-last"><span class="tr-hall-cup" aria-hidden="true">🏆</span><div><small>SON ŞAMPİYON</small><b>${esc(last.name)}</b><em>${esc(when)}${last.tournamentLastWin.topic ? " · " + esc(last.tournamentLastWin.topic) : ""}</em></div></div>` : ""}
+      <button type="button" class="tr-hall-start" data-t="setup">Yeni turnuvaya başla <span aria-hidden="true">→</span></button>
+      ${confetti ? `<div class="tr-hall-confetti" aria-hidden="true">${confetti}</div>` : ""}
+    </section>`;
   }
   function paint() {
     const t = current();
     document.body?.classList.toggle("tournament-question", !!t && t.stage === "question" && !t.view);
-    if (!t) { paintSetup(); return; }
+    document.body?.classList.toggle("tournament-hall", !t && !setupOpen);
+    if (!t) { if (setupOpen) paintSetup(); else paintHall(); return; }
     const config = settings(), m = t.mode === "duel" ? match() : null;
     let body = "";
     if (t.view === "bracket") body = bracket(t);
@@ -386,6 +420,7 @@
     const ids = shuffle((t.results.length ? ranks(t).slice(0,t.cut) : t.players).map(p => p.id));
     t.rounds = [Array.from({length:ids.length/2},(_,i)=>R.createMatch(ids.slice(i*2,i*2+2)))];
     t.round = 0; t.mode = "duel"; t.view = null; save(); paint();
+    log("draw", {qualifyRanking: t.results.length ? ranks(t).map((r, i) => ({rank: i + 1, player: playerName(r.id), ok: r.ok, ms: r.ms, advanced: i < t.cut})) : null, matches: t.rounds[0].map(m => m.ids.map(playerName))});
     let ticks = 0;
     drawTimer = setInterval(() => {
       if (!host?.isConnected) { stop(); return; }
@@ -408,7 +443,9 @@
     t.drafts ||= {}; t.answers ||= {}; t.version = 2;
   }
   root.MatTournament = {
-    unmount() { sheet = null; if (ctx && host) pause(); document.body?.classList.remove("tournament-question"); host = null; ctx = null; },
+    unmount() { sheet = null; if (ctx && host) pause(); document.body?.classList.remove("tournament-question", "tournament-hall"); host = null; ctx = null; },
+    // Entering the tournament screen opens the hall again, not a setup form left open earlier.
+    home() { setupOpen = false; },
     mount(el, context) {
       host=el;ctx=context;stop();
       const t=current();migrate(t);
@@ -456,6 +493,7 @@
         const actEl=e.target.closest("[data-t]"), act=actEl?.dataset.t;if(!act)return;
         if(act==="sol-open" && hasSolution(t?.q)){sheet={sol:solutionOf(t.q),step:0};paint();return;}
         if(/^sol-/.test(act)){if(sheet)moveSheet(act);return;}
+        if(act==="setup"||act==="hall"){setupOpen=act==="setup";paint();window.scrollTo?.(0,0);return;}
         if(act==="tree-round"){treeRound=Number(actEl.dataset.r);paint();return;}
         if(act==="question")beginQuestion();
         if(act==="pause"){pause();paint();}
@@ -464,7 +502,7 @@
         if(act==="tree"){if(t.stage==="question")pause();treeRound=null;t.view=t.view==="bracket"?null:"bracket";save();paint();}
         if(act==="settings" && ["ready","result","ranking"].includes(t.stage)){t.view="settings";paint();}
         if(act==="settings-cancel"){t.view=null;paint();}
-        if(act==="new" || act==="reset" && confirm("Bu turnuva sonlandırılsın mı? Tamamlanmamış turnuva için yıldız verilmez.")){stop();ctx.save(null);paint();}
+        if(act==="new" || act==="reset" && confirm("Bu turnuva sonlandırılsın mı? Tamamlanmamış turnuva için yıldız verilmez.")){setupOpen=false;log("end",{reason:act==="new"?"yeni turnuva":"sonlandırıldı",stage:t?.stage,champion:t?.champion?playerName(t.champion):null});stop();ctx.save(null);paint();}
       };
       host.onsubmit = e => {
         e.preventDefault(); const form=e.target;
@@ -479,11 +517,12 @@
           const ties=shuffle(players.map(p=>p.id));players.forEach(p=>p.tie=ties.indexOf(p.id));
           const cut=R.bracketSize(players.length);
           ctx.save({version:2,id:Date.now().toString(36),topic:topics[0],topics,topicName,settings:config,players,cut,results:[],rounds:[],stage:"ready",mode:"qualify",practice:ctx.practice(),awarded:false,drafts:{},answers:{},view:null});
+          log("start",{players:players.map(p=>({id:p.id,name:p.name})),topics,cut,settings:config,practice:ctx.practice()});
           if(players.length===cut)draw();else paint();
         } else if(form.matches("[data-settings]")) {
           if(!form.reportValidity())return;
           const config=readSettings(form,current().settings);if(!config)return;
-          current().settings=config;current().view=null;remember({phases:{...(remembered().phases || {}), ...config}});save();paint();
+          current().settings=config;current().view=null;remember({phases:{...(remembered().phases || {}), ...config}});save();log("settings",{settings:config});paint();
         } else if(form.matches("[data-side]") && !current().answers[form.dataset.side]) settle(form.dataset.side,false);
       };
     }

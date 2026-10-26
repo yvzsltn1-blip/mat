@@ -2,6 +2,7 @@
 // Veri yapısı:
 //   teachers/{uid}                 → ayarlar ve son açılan sınıf
 //   teachers/{uid}/classes/{id}    → bir sınıfın öğrencileri, grupları, istatistikleri ve geçmişi
+//   teachers/{uid}/tournamentLogs/{sınıf}_{turnuva} → turnuva kayıt defteri (ekranda gösterilmez)
 (function (root) {
   "use strict";
   const CONFIG = {
@@ -32,6 +33,21 @@
   function setStatus(s) { status = s; statusCb(s); }
   // Firestore undefined değer kabul etmez; düz JSON kopyası güvenlidir.
   function plain(obj) { return JSON.parse(JSON.stringify(obj)); }
+  // Firestore dizi içinde dizi saklayamaz (ör. turnuva turları); iç diziler {__list: [...]} olarak yazılır.
+  function pack(v) {
+    if (Array.isArray(v)) return v.map((x) => Array.isArray(x) ? { __list: pack(x) } : pack(x));
+    if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = pack(v[k]); return o; }
+    return v;
+  }
+  function unpack(v) {
+    if (Array.isArray(v)) return v.map(unpack);
+    if (v && typeof v === "object") {
+      const keys = Object.keys(v);
+      if (keys.length === 1 && keys[0] === "__list" && Array.isArray(v.__list)) return unpack(v.__list);
+      const o = {}; for (const k of keys) o[k] = unpack(v[k]); return o;
+    }
+    return v;
+  }
   function teacherDoc() { return db.collection("teachers").doc(uid); }
 
   function flushOne(key) {
@@ -41,7 +57,8 @@
     clearTimeout(timers.get(key));
     timers.delete(key);
     setStatus("saving");
-    return job().then(() => { if (!pending.size) setStatus(navigator.onLine === false ? "offline" : "saved"); })
+    // Geçersiz veri set() içinde hemen hata fırlatır; Promise zinciri onu da durum göstergesine taşır.
+    return Promise.resolve().then(job).then(() => { if (!pending.size) setStatus(navigator.onLine === false ? "offline" : "saved"); })
       .catch((err) => { console.error("Kaydedilemedi", err); setStatus(err && err.code === "permission-denied" ? "denied" : "error"); });
   }
 
@@ -80,7 +97,7 @@
     async loadAll() {
       const [profile, list] = await Promise.all([teacherDoc().get(), teacherDoc().collection("classes").get()]);
       const classes = {};
-      list.forEach((d) => { classes[d.id] = { ...d.data(), id: d.id }; });
+      list.forEach((d) => { classes[d.id] = { ...unpack(d.data()), id: d.id }; });
       setStatus("saved");
       return { profile: profile.exists ? profile.data() : null, classes };
     },
@@ -90,8 +107,15 @@
     },
     saveClass(cls) {
       if (!uid || !cls || !cls.id) return;
-      const copy = plain(cls);
+      const copy = pack(plain(cls));
       queue("class:" + cls.id, () => teacherDoc().collection("classes").doc(cls.id).set(copy), 1200);
+    },
+    // Turnuvanın her adımı ayrı bir belgeye eklenir; sınıf kaydından bağımsızdır ve antrenmanda da tutulur.
+    logTournament(classId, tournamentId, meta, entry) {
+      if (!uid || !classId || !tournamentId) return;
+      const doc = teacherDoc().collection("tournamentLogs").doc(classId + "_" + tournamentId);
+      doc.set({ ...pack(plain(meta)), classId, tournamentId, updatedAt: Date.now(), events: fb.firestore.FieldValue.arrayUnion(pack(plain(entry))) }, { merge: true })
+        .catch((err) => console.warn("Turnuva kaydı yazılamadı", err));
     },
     deleteClass(id) {
       if (!uid) return Promise.resolve();

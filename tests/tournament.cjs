@@ -139,7 +139,7 @@ assert.equal(edit.data.q.level,2);edit.advance(17001);edit.tick();assert.equal(e
   d.click('question');a=d.data.q.answer;d.advance(500);d.submit(1,String(a));d.advance(30000);d.tick();
   assert.equal(d.data.stage,'champion');assert.equal(d.data.champion,d.data.rounds[0][0].ids[1]);}
 // The teacher's last setup is remembered: a new tournament opens with the same values.
-{const m=harness(2);m.start({2:{seconds:75,eye:true}});const next=harness(2);next.api.mount(next.host,next.context);
+{const m=harness(2);m.start({2:{seconds:75,eye:true}});const next=harness(2);next.api.mount(next.host,next.context);next.click('setup');
   assert(next.host.innerHTML.includes('name="seconds_2" type="number" value="75"'));assert(next.host.innerHTML.includes('name="eye_2" checked'));}
 // The tree shows one round per screen and steps to the next round with a button.
 {const b=harness(8);b.start();b.draw();b.click('tree');const html=()=>b.host.innerHTML;
@@ -162,4 +162,34 @@ legacy.click('question');delete legacy.data.settings;legacy.data.seconds=23;
 legacy.api.mount(legacy.host,legacy.context);
 assert.equal(legacy.data.stage,'ready');assert.equal(legacy.data.rounds[0].length,8);
 assert.equal(legacy.data.rounds[0][0].scores[0],1);assert.equal(legacy.data.settings[16].seconds,23);
+// Every step goes to the hidden log, practice included: start, draw, each question, matches, champion, end.
+{const g=harness(4),entries=[];g.context.log=(t,e)=>entries.push({tid:t.id,...e});g.context.practice=()=>true;g.start();g.draw();
+  for(let i=0;i<20&&g.data.stage!=='champion';i++){g.click('question');g.submit(0);}
+  assert.equal(g.data.stage,'champion');assert.equal(g.awarded,1);
+  const types=entries.map(e=>e.type);
+  assert.deepEqual(types.filter((x,i)=>x!==types[i-1]),['start','draw','question','match','question','match','question','match','champion']);
+  assert(entries.every(e=>e.tid===g.data.id&&e.at));assert.equal(entries[0].practice,true);assert.equal(entries[0].players.length,4);
+  const champ=entries.find(e=>e.type==='champion');assert.equal(champ.winner,g.data.players.find(p=>p.id===g.data.champion).name);assert.equal(champ.practice,true);
+  const q=entries.find(e=>e.type==='question');assert.equal(q.question.answer,4);assert.equal(q.answers[0].ok,true);assert.equal(q.answers[0].given,'4');assert.equal(q.answers[1].timeout,true);
+  g.click('new');assert.equal(entries.at(-1).type,'end');assert.equal(entries.at(-1).champion,champ.winner);
+  const qual=harness(5),qe=[];qual.context.log=(t,e)=>qe.push(e);qual.start();qual.click('question');qual.submit(0,'9');
+  assert.equal(qe[1].type,'qualify');assert.equal(qe[1].ok,false);assert.equal(qe[1].given,'9');}
+// Without a running tournament the hall opens: top 5 by titles (shared rank on equal stars), the latest champion, then setup.
+{const hall=harness(7),ps=hall.context.students();[3,1,5,0,2,4,1].forEach((n,i)=>ps[i].tournamentStars=n);
+  ps[2].tournamentLastWin={at:Date.UTC(2026,9,26,12),topic:'Tam sayılar'};ps[0].tournamentLastWin={at:Date.UTC(2026,9,1),topic:'Açılar'};
+  hall.context.className=()=>'7/B';hall.api.mount(hall.host,hall.context);const html=hall.host.innerHTML;
+  assert(hall.bodyClasses.has('tournament-hall'));assert(html.includes('Şampiyonlar Kürsüsü'));assert(html.includes('7/B'));
+  assert.equal(html.split('class="tr-hall-row').length-1,5);
+  const list=html.slice(html.indexOf('tr-hall-top'),html.indexOf('</ol>'));
+  assert.deepEqual([...list.matchAll(/class="tr-rk">(\d)<\/span><span class="tr-rn">(?:👑 )?([^<]+)</g)].map(m=>m[1]+' '+m[2]),['1 Student 3','2 Student 6','3 Student 1','4 Student 5','5 Student 2']);
+  assert(html.includes('SON ŞAMPİYON'));assert(html.includes('<b>Student 3</b>'));assert(html.includes('Tam sayılar'));assert(html.includes('tr-hall-confetti'));
+  hall.click('setup');assert(hall.host.innerHTML.includes('data-setup'));assert(!hall.bodyClasses.has('tournament-hall'));
+  hall.click('hall');assert(hall.host.innerHTML.includes('tr-hall-start'));
+  hall.click('setup');hall.remount();assert(hall.host.innerHTML.includes('data-setup'));hall.api.home();hall.remount();assert(hall.host.innerHTML.includes('tr-hall-start'));
+  const empty=harness(3);empty.api.mount(empty.host,empty.context);
+  assert(empty.host.innerHTML.includes('Henüz şampiyon yok'));assert(!empty.host.innerHTML.includes('SON ŞAMPİYON'));}
+// The award carries the topic, so the hall can show where the latest title was won.
+{const w=harness(2);let args;const count=w.context.award;w.context.award=(...a)=>{args=a;count();};w.start();w.draw();
+  for(let i=0;i<6&&w.data.stage!=='champion';i++){w.click('question');w.submit(0);}
+  assert.equal(args[0],w.data.champion);assert.equal(args[1],false);assert.equal(args[2].topicName,w.data.topicName);}
 console.log('Tournament v2: sizes 2–120, 13→8 elimination, direct 16/32, per-phase settings, choice/keypad entry, 3-question results, unlimited overtime, tree pause/resume and single championship award passed.');

@@ -45,10 +45,11 @@ Ana ekrandaki büyük turnuva kartından veya üstteki **🏆 Turnuva** düğmes
 - Maçta ilk doğru cevap bir puandır; iki puana ulaşan hemen kazanır. Yanlış ve süre aşımı dahil **üç soru** sayılır. Üçüncü sorudan sonra önde olan öğrenci (1–0 dahil) ilerler. 0–0 veya 1–1 durumunda **süresiz uzatma** başlar: ilk doğru cevap kazanır. Uzatmada iki yanlış olursa yeni soru açılır; süre sınırı uygulanmaz.
 - **Turnuva ağacı** düğmesi ağacı ayrı görünümde açıp kapatır. Sorunun altında ağaç gösterilmez. Soru sırasında ağacı açmak sayacı durdurur; geri dönüp Devam et denildiğinde süre ve yazılan cevap korunur.
 - Şampiyon bir turnuva yıldızı alır. Her üç yıldız bir kupa kazandırır; toplam yıldızlar korunur. Ödüller ve devam eden turnuva mevcut sınıf kaydıyla Firestore'a, yerel modda tarayıcıya kaydedilir. Antrenmanda ödül verilmez.
+- Her turnuvanın kayıt defteri, antrenmanda da, Firestore'da `teachers/{uid}/tournamentLogs/{sınıfId}_{turnuvaId}` belgesine eklenir: başlangıç, eleme cevapları, kura, maçlardaki her soru ve iki tarafın cevabı/süresi, maç sonuçları, şampiyon ve bitiş. Sitede gösterilmez; Firebase konsolundan okunur, uygulama silemez. Firestore dizi içinde dizi saklamadığı için iç diziler `{__list: [...]}` olarak yazılır.
 - Ekrandan ayrılmak veya sekmeyi gizlemek soruyu duraklatır. Turnuva ekranından devam edilebilir. Ödüller ayrıca sınıf sıralamasında gösterilir.
 - Oyunlar ve turnuva için tarayıcıda üretilen ritmik fon müziği bulunur. **♫ Müzik** düğmesi tercihi hatırlar; ders ekranına dönünce müzik durur.
 
-Turnuva akış kontrolü: `node tests/tournament.cjs`. Tüm 42 konu ve sekiz seviyede sayı girişi/dört seçenek kontrolü: `node tests/tournament-questions.cjs`.
+Turnuva akış kontrolü: `node tests/tournament.cjs`. Bulut kaydı (iç içe diziler, kayıt defteri): `node tests/cloud.cjs`. Tüm 42 konu ve sekiz seviyede sayı girişi/dört seçenek kontrolü: `node tests/tournament-questions.cjs`.
 
 Başlatmak için `index.html` dosyasını tarayıcıda açın. Önceden açık sayfada güncellemeleri görmek için Ctrl+F5 kullanın.
 

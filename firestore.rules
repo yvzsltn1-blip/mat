@@ -10,6 +10,10 @@ service cloud.firestore {
       match /classes/{classId} {
         allow read, write: if owner(uid);
       }
+      // Turnuva kayıt defteri: uygulama yalnız ekler; silme yalnız Firebase konsolundan.
+      match /tournamentLogs/{logId} {
+        allow read, create, update: if owner(uid);
+      }
     }
   }
 }

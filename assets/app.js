@@ -2546,12 +2546,19 @@
         students: all => all ? students : present(students),
         topics: () => curriculum().topics.filter(t => MatLevelGen.topics.includes(t.id)),
         practice: () => state.practice,
+        log: (t, entry) => {
+          if (!cloud || localMode) return;
+          const cls = state.classId === classId ? state : state.classes[classId];
+          cloud.logTournament(classId, t.id, { className: classLabel(cls), topicName: t.topicName, practice: !!t.practice, startedAt: parseInt(t.id, 36) || null }, entry);
+        },
         solution: q => solutionOf(q),
-        award: (id, practice) => {
+        className: () => classLabel(state.classId === classId ? state : state.classes[classId]),
+        award: (id, practice, info) => {
           const student = students.find(s => s.id === id);
           if (student && !practice) {
             student.tournamentStars = (student.tournamentStars || 0) + 1;
             student.tournamentCups = Math.floor(student.tournamentStars / 3);
+            student.tournamentLastWin = { at: Date.now(), topic: info?.topicName || "" };
           }
         }
       });
@@ -2723,6 +2730,7 @@
       if (!state.classId) return;
       stopClock(); stopAuto(); MatAudio.cancelSpeak();
       if (window.MatArcade) MatArcade.stop();
+      if (window.MatTournament) MatTournament.home();
       state.screen = "tournament"; render(); return;
     }
     if (act === "add-one") {
