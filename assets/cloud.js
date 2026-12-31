@@ -2,6 +2,7 @@
 // Veri yapısı:
 //   teachers/{uid}                 → ayarlar ve son açılan sınıf
 //   teachers/{uid}/classes/{id}    → bir sınıfın öğrencileri, grupları, istatistikleri ve geçmişi
+//   teachers/{uid}/trash/{id}      → silinen sınıf (30 gün silinemez, sonra temizlenir)
 //   teachers/{uid}/tournamentLogs/{sınıf}_{turnuva} → turnuva kayıt defteri (ekranda gösterilmez)
 (function (root) {
   "use strict";
@@ -18,6 +19,7 @@
   let auth = null, db = null, uid = null;
   let status = "idle", statusCb = () => {};
   const timers = new Map(), pending = new Map();
+  const TRASH_DAYS = 30;
 
   if (available) {
     try {
@@ -117,13 +119,48 @@
       doc.set({ ...pack(plain(meta)), classId, tournamentId, updatedAt: Date.now(), events: fb.firestore.FieldValue.arrayUnion(pack(plain(entry))) }, { merge: true })
         .catch((err) => console.warn("Turnuva kaydı yazılamadı", err));
     },
-    deleteClass(id) {
-      if (!uid) return Promise.resolve();
-      pending.delete("class:" + id);
-      clearTimeout(timers.get("class:" + id));
+    // Silinen sınıf önce çöp kutusuna kopyalanır, sonra aynı toplu yazımda listeden kalkar.
+    // Çöp kutusu kaydı 30 gün dolmadan silinemez (firestore.rules); süresi dolanı loadTrash temizler.
+    async trashClass(cls) {
+      if (!uid || !cls || !cls.id) throw { code: "no-user" };
+      const key = "class:" + cls.id;
+      pending.delete(key);
+      clearTimeout(timers.get(key));
+      timers.delete(key);
       setStatus("saving");
-      return teacherDoc().collection("classes").doc(id).delete().then(() => setStatus("saved"));
+      const deletedAt = Date.now();
+      const entry = { classId: cls.id, deletedAt, expireAt: fb.firestore.Timestamp.fromMillis(deletedAt + TRASH_DAYS * 86400000), data: pack(plain(cls)) };
+      const batch = db.batch();
+      batch.set(teacherDoc().collection("trash").doc(cls.id), entry);
+      batch.delete(teacherDoc().collection("classes").doc(cls.id));
+      try { await batch.commit(); } catch (err) { setStatus("error"); throw err; }
+      setStatus("saved");
+      return { classId: cls.id, deletedAt, cls };
     },
+    async loadTrash() {
+      if (!uid) return [];
+      const since = Date.now() - TRASH_DAYS * 86400000;
+      const snap = await teacherDoc().collection("trash").get();
+      const out = [];
+      snap.forEach((d) => {
+        const v = d.data();
+        // Süresi dolan kayıt temizlenir; kurallar bunu yalnız expireAt geçtikten sonra kabul eder.
+        if (v.expireAt && v.expireAt.toMillis && v.expireAt.toMillis() < Date.now() - 60000) d.ref.delete().catch(() => {});
+        if (v.restoredAt || !v.data || !(v.deletedAt > since)) return;
+        out.push({ classId: d.id, deletedAt: v.deletedAt, cls: { ...unpack(v.data), id: d.id } });
+      });
+      return out.sort((a, b) => b.deletedAt - a.deletedAt);
+    },
+    async restoreClass(entry) {
+      if (!uid || !entry || !entry.classId) throw { code: "no-user" };
+      setStatus("saving");
+      const batch = db.batch();
+      batch.set(teacherDoc().collection("classes").doc(entry.classId), pack(plain({ ...entry.cls, id: entry.classId })));
+      batch.update(teacherDoc().collection("trash").doc(entry.classId), { restoredAt: Date.now() });
+      try { await batch.commit(); } catch (err) { setStatus("error"); throw err; }
+      setStatus("saved");
+    },
+    trashDays: TRASH_DAYS,
     flush: flushAll
   };
 

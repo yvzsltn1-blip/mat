@@ -21,6 +21,14 @@
   let passwordMsg = null;
   let passwordBusy = false;
   let scoreReset = null;
+  let trash = [];
+  let trashBusy = false;
+  // Türev sorusu yanlış cevaplanınca 60 sn kilit; pencereyi kapatıp açmak veya sayfayı yenilemek kilidi kaldırmaz.
+  const DELETE_LOCK_KEY = "matDeleteLockUntil";
+  const DELETE_LOCK_MS = 60000;
+  let deleteLockUntil = 0;
+  try { deleteLockUntil = Number(localStorage.getItem(DELETE_LOCK_KEY)) || 0; } catch (err) {}
+  let deleteLockTimer = 0;
   let autoTimer = 0;
   let flashToken = 0;
   let clockTimer = 0;
@@ -64,6 +72,7 @@
     manageTab: "students",
     classFilter: 0,
     showArchived: false,
+    showTrash: false,
     rankView: "students",
     scorePeriod: "total",
     reportSort: "score",
@@ -417,6 +426,8 @@
       imported = legacyClass();
       if (imported) state.classes[imported.id] = imported;
     }
+    trash = [];
+    cloud.loadTrash().then((list) => { trash = list; if (state.screen === "classes") render(); }).catch((err) => console.warn("Çöp kutusu yüklenemedi", err));
     afterLoad(profile && profile.settings);
     if (imported) {
       cloud.saveClass(imported);
@@ -1255,7 +1266,7 @@
 
   function renderClasses() {
     const all = Object.values(state.classes);
-    const list = all.filter((c) => (state.showArchived || !c.archived) && (!state.classFilter || c.grade === state.classFilter));
+    const list = state.showTrash ? [] : all.filter((c) => (state.showArchived || !c.archived) && (!state.classFilter || c.grade === state.classFilter));
     const years = [...new Set(list.map((c) => c.year))].sort().reverse();
     const archivedCount = all.filter((c) => c.archived).length;
     const card = (c) => {
@@ -1283,13 +1294,37 @@
       <div class="class-filters" role="group" aria-label="Sınıf seviyesine göre süz">
         ${[0, ...GRADES].map((g) => `<button type="button" class="filter-chip ${state.classFilter === g ? "on" : ""}" data-act="class-filter" data-grade="${g}">${g ? g + ". sınıflar" : "Tümü"}</button>`).join("")}
         ${archivedCount ? `<button type="button" class="filter-chip ${state.showArchived ? "on" : ""}" data-act="toggle-archived">🗄 Arşiv (${archivedCount})</button>` : ""}
+        ${cloud && !localMode ? `<button type="button" class="filter-chip trash-chip ${state.showTrash ? "on" : ""}" data-act="toggle-trash">🗑 Çöp kutusu (${trash.length})</button>` : ""}
       </div>
+      ${state.showTrash ? trashHtml() : ""}
       ${years.map((y) => `<section class="year-block"><h3>${esc(y)} eğitim yılı ${y === schoolYear() ? `<span class="now-tag">Bu yıl</span>` : ""}</h3>
         <div class="class-grid">${list.filter((c) => c.year === y).sort(byGradeSection).map(card).join("")}</div></section>`).join("")}
-      ${!list.length ? `<div class="empty-state"><div class="empty-art" aria-hidden="true">🏫</div><h3>${all.length ? "Bu süzgeçte sınıf yok" : "Henüz sınıf eklemedin"}</h3>
+      ${!list.length && !state.showTrash ? `<div class="empty-state"><div class="empty-art" aria-hidden="true">🏫</div><h3>${all.length ? "Bu süzgeçte sınıf yok" : "Henüz sınıf eklemedin"}</h3>
         <p>Yukarıdan sınıf seviyesini seç, şubeyi yaz ve öğrenci listeni yapıştır.</p>
         ${all.length ? "" : `<button class="soft" type="button" data-act="load-demo">Örnek 5/A sınıfıyla dene</button>`}</div>` : ""}
     </main>`;
+  }
+
+  function trashHtml() {
+    const days = cloud.trashDays || 30;
+    const card = (t) => {
+      const c = normalizeClass({ ...t.cls });
+      const left = Math.max(1, Math.ceil((t.deletedAt + days * 86400000 - Date.now()) / 86400000));
+      return `<article class="class-card is-trashed" style="--gc:${GRADE_COLORS[c.grade]}">
+        ${classBadge(c)}
+        <div class="class-info"><h4>${esc(classLabel(c))}</h4>
+          <p>${c.students.length} öğrenci · ${esc(c.year)}</p>
+          <p class="fine">Silindi: ${fDate(t.deletedAt)}</p>
+          <p class="fine">${left} gün sonra kalıcı olarak silinecek</p></div>
+        <div class="class-actions">
+          <button class="solid" type="button" data-act="restore-class" data-id="${esc(t.classId)}" ${trashBusy ? "disabled" : ""}>♻ Geri getir</button>
+        </div>
+      </article>`;
+    };
+    return `<section class="year-block trash-block"><h3>🗑 Çöp kutusu</h3>
+      <p class="fine">Silinen sınıflar ${days} gün burada kalır ve tüm öğrencileri, puanları ve geçmişiyle geri getirilebilir. Çöp kutusundan elle silme yapılamaz; süre dolunca sistem kendisi siler.</p>
+      ${trash.length ? `<div class="class-grid">${trash.map(card).join("")}</div>` : `<div class="empty-state small"><div class="empty-art" aria-hidden="true">🗑</div><p>Çöp kutusu boş.</p></div>`}
+    </section>`;
   }
 
   function manageTabsHtml() {
@@ -1354,9 +1389,9 @@
         ${scoreResetMenuHtml()}
         <button class="danger" type="button" data-act="reset-stats">Puan + istatistikleri sıfırla</button>
         <button class="soft" type="button" data-act="archive-class" data-id="${state.classId}">${state.archived ? "Arşivden çıkar" : "🗄 Arşivle"}</button>
-        <button class="danger" type="button" data-act="delete-class" data-id="${state.classId}">Sınıfı sil</button>
+        <button class="danger" type="button" data-act="delete-class" data-id="${state.classId}">🔒 Sınıfı sil</button>
       </div>
-      <p class="fine">Puanları sıfırlamak çözülen soru sayılarını korur. Arşivlenen sınıf silinmez; Sınıflarım ekranında “Arşiv” süzgeciyle görünür.</p>
+      <p class="fine">Puanları sıfırlamak çözülen soru sayılarını korur. Arşivlenen sınıf silinmez; Sınıflarım ekranında “Arşiv” süzgeciyle görünür. Sınıf silmek öğretmen şifresi ister; silinen sınıf 30 gün çöp kutusunda bekler.</p>
     </section>`;
   }
 
@@ -2282,23 +2317,75 @@
     document.querySelector(".score-reset-dialog")?.focus();
   }
 
+  // Sınıf silmede şifreden sonra ikinci doğrulama: temel bir türev sorusu, cevabı pozitif tam sayı.
+  function derivativeQuestion() {
+    const r = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
+    const n = Math.random() < 0.6 ? 2 : 3;
+    const a = n === 2 ? r(1, 5) : r(1, 3);
+    const b = r(1, 9);
+    const c = r(1, 9) * (Math.random() < 0.5 ? -1 : 1);
+    const k = n === 2 ? r(1, 4) : r(1, 2);
+    const sup = n === 2 ? "²" : "³";
+    const text = `f(x) = ${a === 1 ? "" : a}x${sup} + ${b}x ${c < 0 ? "−" : "+"} ${Math.abs(c)}`;
+    return { text, k, answer: a * n * k ** (n - 1) + b };
+  }
+
+  function deleteLockLeft() { return Math.max(0, Math.ceil((deleteLockUntil - Date.now()) / 1000)); }
+
+  function startDeleteLock() {
+    deleteLockUntil = Date.now() + DELETE_LOCK_MS;
+    try { localStorage.setItem(DELETE_LOCK_KEY, String(deleteLockUntil)); } catch (err) {}
+    ensureDeleteLockTicker();
+  }
+
+  // Geri sayım her saniye yalnız sayıyı günceller; süre bitince pencere yeni soruyla yeniden çizilir.
+  function ensureDeleteLockTicker() {
+    if (deleteLockTimer || !deleteLockLeft()) return;
+    deleteLockTimer = setInterval(() => {
+      const left = deleteLockLeft();
+      const el = document.getElementById("deleteLockSecs");
+      if (el) el.textContent = left + " sn";
+      if (left) return;
+      clearInterval(deleteLockTimer);
+      deleteLockTimer = 0;
+      try { localStorage.removeItem(DELETE_LOCK_KEY); } catch (err) {}
+      if (scoreReset && scoreReset.math && !scoreReset.busy) {
+        scoreReset.math = derivativeQuestion();
+        scoreReset.secret = "";
+        scoreReset.error = "";
+        render();
+      }
+    }, 1000);
+  }
+
+  function openDeleteClass(id) {
+    if (!id || id !== state.classId || !state.classes[id]) return;
+    scoreReset = { deleteClass: true, classId: id, secret: "", page: "digits", upper: false, busy: false, error: "" };
+    render();
+    document.querySelector(".score-reset-dialog")?.focus();
+  }
+
   function scoreResetDialogHtml() {
     const d = scoreReset;
-    const label = d.stats ? "Puanlar ve istatistikler" : d.period === "total" ? "Tüm puanlar" : MatScores.PERIODS[d.period] + " puanlar";
+    const label = d.deleteClass ? "" : d.stats ? "Puanlar ve istatistikler" : d.period === "total" ? "Tüm puanlar" : MatScores.PERIODS[d.period] + " puanlar";
     let chars = d.page === "digits" ? "1234567890" : d.page === "letters" ? "qwertyuıopğüasdfghjklşiözxcvbnmç" : "!@#$%^&*()-_=+[]{};:'\",.<>/?\\|`~€₺";
     if (d.page === "letters" && d.upper) chars = chars.toLocaleUpperCase("tr");
     const disabled = d.busy ? "disabled" : "";
+    const locked = !!(d.math && deleteLockLeft());
+    if (locked) ensureDeleteLockTicker();
     return `<div class="score-reset-backdrop"><section class="score-reset-dialog" role="dialog" aria-modal="true" aria-labelledby="scoreResetTitle" aria-describedby="scoreResetHelp" tabindex="-1">
       <header><span class="score-reset-lock" aria-hidden="true">🔒</span><button type="button" class="score-reset-close" data-act="score-reset-close" aria-label="İptal et ve kapat" ${disabled}>✕</button></header>
-      <p class="score-reset-eyebrow">ÖĞRETMEN ONAYI · ${esc(state.className)}</p><h2 id="scoreResetTitle">${label} sıfırlansın mı?</h2>
-      <p id="scoreResetHelp">${d.scope === "groups" ? "Bu sınıfın grup" : "Bu sınıfın öğrenci ve grup"} puanları sıfırlanacak.${d.stats ? " Konu yıldızları, soru istatistikleri ve tur geçmişi de temizlenecek." : d.period === "total" ? " Günlük, haftalık, aylık ve toplam puanların tamamı temizlenecek." : " Seçilen dönemin sayacı sıfırdan başlayacak."} Devam etmek için hesabının mevcut şifresini tuşlarla gir.</p>
-      <div class="score-reset-secret" role="status" aria-label="${d.secret.length} karakter girildi"><span aria-hidden="true">${d.secret.length ? "•".repeat(Math.min(24, d.secret.length)) : "Şifreni tuşla"}</span><small>${d.secret.length ? d.secret.length + " karakter" : "Öğretmen hesabının şifresi"}</small></div>
-      <div class="score-reset-key-tabs" role="group" aria-label="Tuş takımı">${[["digits", "123"], ["letters", "abc"], ["symbols", "#+="]].map(([id, name]) => `<button type="button" class="${d.page === id ? "on" : ""}" data-act="score-reset-page" data-page="${id}" aria-pressed="${d.page === id}" ${disabled}>${name}</button>`).join("")}${d.page === "letters" ? `<button type="button" data-act="score-reset-shift" aria-pressed="${d.upper}" ${disabled}>${d.upper ? "⇧ ABC" : "⇧ abc"}</button>` : ""}</div>
-      <div class="score-reset-keys ${d.page}">${[...chars].map(char => `<button type="button" data-act="score-reset-key" data-code="${char.codePointAt(0)}" ${disabled}>${esc(char)}</button>`).join("")}</div>
-      <div class="score-reset-edit"><button type="button" data-act="score-reset-clear" ${disabled}>Temizle</button><button type="button" data-act="score-reset-key" data-code="32" ${disabled}>Boşluk</button><button type="button" data-act="score-reset-backspace" aria-label="Son karakteri sil" ${disabled}>⌫ Sil</button></div>
+      <p class="score-reset-eyebrow">ÖĞRETMEN ONAYI · ${esc(state.className)}</p><h2 id="scoreResetTitle">${d.deleteClass ? esc(state.className) + " sınıfı silinsin mi?" : label + " sıfırlansın mı?"}</h2>
+      ${locked ? `<p id="scoreResetHelp">Yanlış cevaptan sonra yeni soru için beklemen gerekiyor. Sınıf silinmedi.</p>
+      <p class="delete-math-q delete-math-wait"><span id="deleteLockSecs">${deleteLockLeft()} sn</span><b>Süre dolunca yeni soru gelecek</b></p>` : d.math ? `<p id="scoreResetHelp">Şifre doğru. Son adım: aşağıdaki türev sorusunu çöz ve cevabı tuşlarla gir.</p>
+      <p class="delete-math-q"><span>${esc(d.math.text)}</span><b>f′(${d.math.k}) = ?</b></p>` : `<p id="scoreResetHelp">${d.deleteClass ? "Sınıf listeden kalkar ve 30 gün çöp kutusunda bekler; bu sürede Sınıflarım → Çöp kutusu ekranından geri getirilebilir. Devam etmek için hesabının mevcut şifresini tuşlarla gir." : `${d.scope === "groups" ? "Bu sınıfın grup" : "Bu sınıfın öğrenci ve grup"} puanları sıfırlanacak.${d.stats ? " Konu yıldızları, soru istatistikleri ve tur geçmişi de temizlenecek." : d.period === "total" ? " Günlük, haftalık, aylık ve toplam puanların tamamı temizlenecek." : " Seçilen dönemin sayacı sıfırdan başlayacak."} Devam etmek için hesabının mevcut şifresini tuşlarla gir.`}</p>`}
+      ${locked ? "" : d.math ? `<div class="score-reset-secret delete-math-answer" role="status"><span>${d.secret ? esc(d.secret) : "Cevabı tuşla"}</span><small>Tam sayı</small></div>` : `<div class="score-reset-secret" role="status" aria-label="${d.secret.length} karakter girildi"><span aria-hidden="true">${d.secret.length ? "•".repeat(Math.min(24, d.secret.length)) : "Şifreni tuşla"}</span><small>${d.secret.length ? d.secret.length + " karakter" : "Öğretmen hesabının şifresi"}</small></div>`}
+      ${d.math ? "" : `<div class="score-reset-key-tabs" role="group" aria-label="Tuş takımı">${[["digits", "123"], ["letters", "abc"], ["symbols", "#+="]].map(([id, name]) => `<button type="button" class="${d.page === id ? "on" : ""}" data-act="score-reset-page" data-page="${id}" aria-pressed="${d.page === id}" ${disabled}>${name}</button>`).join("")}${d.page === "letters" ? `<button type="button" data-act="score-reset-shift" aria-pressed="${d.upper}" ${disabled}>${d.upper ? "⇧ ABC" : "⇧ abc"}</button>` : ""}</div>`}
+      ${locked ? "" : `<div class="score-reset-keys ${d.page}">${[...chars].map(char => `<button type="button" data-act="score-reset-key" data-code="${char.codePointAt(0)}" ${disabled}>${esc(char)}</button>`).join("")}</div>
+      <div class="score-reset-edit"><button type="button" data-act="score-reset-clear" ${disabled}>Temizle</button>${d.math ? "" : `<button type="button" data-act="score-reset-key" data-code="32" ${disabled}>Boşluk</button>`}<button type="button" data-act="score-reset-backspace" aria-label="Son karakteri sil" ${disabled}>⌫ Sil</button></div>`}
       ${d.error ? `<p class="score-reset-error" role="alert">${esc(d.error)}</p>` : ""}
       ${!cloud || localMode ? `<p class="score-reset-error">Şifre doğrulamak için öğretmen hesabınla buluta giriş yap.</p>` : ""}
-      <div class="score-reset-actions"><button type="button" class="soft" data-act="score-reset-close" ${disabled}>Vazgeç</button><button type="button" class="solid" data-act="score-reset-confirm" ${!d.secret || d.busy || !cloud || localMode ? "disabled" : ""}>${d.busy ? "Şifre doğrulanıyor…" : "Şifreyi doğrula ve sıfırla"}</button></div>
+      <div class="score-reset-actions"><button type="button" class="soft" data-act="score-reset-close" ${disabled}>Vazgeç</button><button type="button" class="solid" data-act="score-reset-confirm" ${!d.secret || d.busy || !cloud || localMode ? "disabled" : ""}>${d.busy ? (d.math ? "Siliniyor…" : "Şifre doğrulanıyor…") : d.math ? "Cevabı doğrula ve sil" : d.deleteClass ? "Şifreyi doğrula ve devam et" : "Şifreyi doğrula ve sıfırla"}</button></div>
     </section></div>`;
   }
 
@@ -2316,12 +2403,28 @@
   async function confirmScoreReset() {
     const d = scoreReset;
     if (!d || d.busy || !d.secret || !cloud || localMode || d.classId !== state.classId) return;
+    if (d.math) {
+      const given = Number(d.secret);
+      d.secret = "";
+      if (deleteLockLeft()) { render(); return; }
+      if (given !== d.math.answer) {
+        startDeleteLock();
+        d.error = "Cevap yanlış. 60 saniye sonra yeni soru gelecek.";
+        render();
+        return;
+      }
+      d.busy = true; d.error = "";
+      render();
+      await deleteClassToTrash(d);
+      return;
+    }
     let secret = d.secret;
     d.secret = ""; d.busy = true; d.error = "";
     render();
     try {
       await cloud.verifyPassword(secret);
       if (scoreReset !== d || state.classId !== d.classId || !authenticated) return;
+      if (d.deleteClass) { d.math = derivativeQuestion(); d.page = "digits"; d.busy = false; render(); return; }
       if (d.period !== "total" && d.periodKey !== MatScores.keys()[d.period]) {
         d.busy = false; d.error = "Puan dönemi değişti. Pencereyi kapatıp dönemi yeniden seç."; render(); return;
       }
@@ -2330,11 +2433,52 @@
       flash(d.stats ? "Puanlar ve istatistikler sıfırlandı." : (d.period === "total" ? "Tüm puanlar" : MatScores.PERIODS[d.period] + " puanlar") + " sıfırlandı.");
     } catch (err) {
       if (scoreReset === d) {
-        d.error = ["auth/wrong-password", "auth/invalid-credential", "auth/invalid-login-credentials"].includes(err?.code) ? "Şifre hatalı. Puanlar değiştirilmedi; yeniden tuşlayabilirsin." : authMessage(err);
+        d.error = ["auth/wrong-password", "auth/invalid-credential", "auth/invalid-login-credentials"].includes(err?.code) ? (d.deleteClass ? "Şifre hatalı. Sınıf silinmedi; yeniden tuşlayabilirsin." : "Şifre hatalı. Puanlar değiştirilmedi; yeniden tuşlayabilirsin.") : authMessage(err);
         d.busy = false;
         render();
       }
     } finally { secret = ""; }
+  }
+
+  async function deleteClassToTrash(d) {
+    const id = d.classId;
+    persist();
+    const c = state.classes[id];
+    let entry;
+    try {
+      entry = await cloud.trashClass(c);
+    } catch (err) {
+      console.error(err);
+      if (scoreReset === d) { d.busy = false; d.error = "Sınıf silinemedi (bağlantı veya izin sorunu). Hiçbir şey değişmedi."; render(); }
+      return;
+    }
+    if (scoreReset === d) scoreReset = null;
+    trash = [entry, ...trash.filter((t) => t.classId !== id)];
+    delete state.classes[id];
+    if (state.classId === id) activateClass(null);
+    state.screen = "classes";
+    persist();
+    flash(classLabel(c) + " çöp kutusuna taşındı. 30 gün içinde geri getirebilirsin.");
+  }
+
+  async function restoreFromTrash(id) {
+    const entry = trash.find((t) => t.classId === id);
+    if (!entry || trashBusy || !cloud || localMode) return;
+    trashBusy = true;
+    render();
+    try {
+      await cloud.restoreClass(entry);
+      trash = trash.filter((t) => t !== entry);
+      state.classes[id] = normalizeClass({ ...entry.cls, id });
+      if (!trash.length) state.showTrash = false;
+      flash(classLabel(state.classes[id]) + " geri getirildi.");
+    } catch (err) {
+      console.error(err);
+      flash("Geri getirilemedi. İnternet bağlantısını kontrol edip tekrar dene.");
+    } finally {
+      trashBusy = false;
+      render();
+    }
   }
 
   // ---- Şifre değiştirme (giriş yaptıktan sonra) ----
@@ -2659,10 +2803,12 @@
       }
       if (act === "score-reset-key") {
         const code = Number(btn.dataset.code);
-        if (Number.isInteger(code) && code >= 32 && code <= 0x10ffff && scoreReset.secret.length < 4096) scoreReset.secret += String.fromCodePoint(code);
+        if (scoreReset.math && deleteLockLeft()) return;
+        if (scoreReset.math) { if (code >= 48 && code <= 57 && scoreReset.secret.length < 6) scoreReset.secret += String.fromCodePoint(code); }
+        else if (Number.isInteger(code) && code >= 32 && code <= 0x10ffff && scoreReset.secret.length < 4096) scoreReset.secret += String.fromCodePoint(code);
       } else if (act === "score-reset-backspace") scoreReset.secret = [...scoreReset.secret].slice(0, -1).join("");
       else if (act === "score-reset-clear") scoreReset.secret = "";
-      else if (act === "score-reset-page" && ["digits", "letters", "symbols"].includes(btn.dataset.page)) scoreReset.page = btn.dataset.page;
+      else if (act === "score-reset-page" && !scoreReset.math && ["digits", "letters", "symbols"].includes(btn.dataset.page)) scoreReset.page = btn.dataset.page;
       else if (act === "score-reset-shift") scoreReset.upper = !scoreReset.upper;
       scoreReset.error = "";
       render();
@@ -2788,11 +2934,13 @@
     }
     if (act === "class-filter") {
       state.classFilter = Number(btn.dataset.grade);
+      state.showTrash = false;
       render();
       return;
     }
     if (act === "toggle-archived") {
       state.showArchived = !state.showArchived;
+      state.showTrash = false;
       render();
       return;
     }
@@ -2802,24 +2950,14 @@
       flash(state.archived ? "Sınıf arşive kaldırıldı. Veriler silinmedi." : "Sınıf arşivden çıkarıldı.");
       return;
     }
-    if (act === "delete-class") {
-      const id = btn.dataset.id;
-      const c = state.classes[id];
-      if (!c) return;
-      const typed = prompt(`${classLabel(c)} sınıfı ve tüm puanları kalıcı olarak silinecek. Onaylamak için sınıf adını yaz: ${classLabel(c)}`);
-      if (typed === null) return;
-      if (typed.trim().toLocaleLowerCase("tr") !== classLabel(c).toLocaleLowerCase("tr")) {
-        flash("Sınıf adı eşleşmedi, silinmedi.");
-        return;
-      }
-      delete state.classes[id];
-      if (cloud && !localMode) cloud.deleteClass(id).catch(() => flash("Bulutta silinemedi."));
-      activateClass(null);
-      state.screen = "classes";
-      persist();
-      flash(classLabel(c) + " silindi.");
+    if (act === "delete-class") { openDeleteClass(btn.dataset.id); return; }
+    if (act === "toggle-trash") {
+      state.showTrash = !state.showTrash;
+      if (state.showTrash) state.showArchived = false;
+      render();
       return;
     }
+    if (act === "restore-class") { restoreFromTrash(btn.dataset.id); return; }
     if (act === "manage-tab") {
       state.manageTab = btn.dataset.tab;
       state.moveId = null;

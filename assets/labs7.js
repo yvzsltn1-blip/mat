@@ -4,6 +4,10 @@
   const fmt=n=>Number(n).toLocaleString('tr-TR',{maximumFractionDigits:4});
   const slider=(key,label,value,min,max)=>`<label>${label} <input type="range" data-lab-value="${key}" min="${min}" max="${max}" value="${value}"></label>`;
   function html(kind){
+    if(kind==='m7-views'&&root.MatViews3D)return root.MatViews3D.html();
+    if(kind==='m7-cubenets'&&root.MatCubeNets)return root.MatCubeNets.html();
+    if(kind==='m7-colorbox'&&root.MatColorBox)return root.MatColorBox.html();
+    if(kind==='m7-boxfill'&&root.MatBoxFill)return root.MatBoxFill.html();
     let controls='';
     if(kind==='m7-number')controls=slider('a','Başlangıç sayısı',-4,-20,20)+slider('b','Eklenecek sayı',7,-20,20);
     if(kind==='m7-prism')controls=slider('a','Uzunluk (cm)',6,1,12)+slider('b','Genişlik (cm)',4,1,12)+slider('c','Yükseklik (cm)',3,1,12);
@@ -44,17 +48,19 @@
     }
     output.innerHTML=content;
   }
-  function bind(container){const host=container.querySelector('.m7-lab');if(!host)return;host.addEventListener('input',()=>paint(host));paint(host);}
+  function bind(container){const host=container.querySelector('.m7-lab');if(!host)return;const mods={'m7-views':root.MatViews3D,'m7-cubenets':root.MatCubeNets,'m7-colorbox':root.MatColorBox,'m7-boxfill':root.MatBoxFill,'m7-layers':root.MatLayers3D};if(host.dataset.lab in mods){const mod=mods[host.dataset.lab];if(mod)mod.mount(host);return;}host.addEventListener('input',()=>paint(host));paint(host);}
   root.Mat7Labs={html,bind,statistics};
   const extra={
     tamsayilar:['m7-number','Sayı doğrusunu yönet','Başlangıç sayısını ve eklenecek sayıyı değiştir. Negatif bir sayı eklediğinde sola, pozitif eklediğinde sağa ilerlediğini izle.'],
     tamsayiislemler:['m7-number','Toplamayı hareketle göster','Bir sayıyı çıkarmak için karşıtını ekle. Örneğin −4 − (−7) işlemini başlangıç −4, eklenecek +7 olarak kur.'],
-    acinim:['m7-prism','Kutunun kenarlarını değiştir','Bir ayrıtı değiştirirken yüzey alanına bak. Hangi iki yüz çifti etkileniyor? Alanı ve hacmi ayrı birimlerle oku.'],
-    hacim:['m7-prism','Hacim laboratuvarı','Uzunluğu iki katına çıkar. Diğer ayrıtlar sabitken hacmin nasıl değiştiğini izle. Sonra üç ayrıtı da iki katına çıkarmayı dene.'],
+    gorunumler:[['m7-views','Küp yapısını çevir, görünümleri keşfet','Fareyle sürükleyerek yapıyı istediğin yöne çevir ya da yön düğmelerine bas. Önce öğrencilere bir görünümü çizdir, sonra alttaki kartı açıp karşılaştır. Yeni şekil üret, küp ekle ya da sil; renkleri katlara göre veya tek renk yap.',1],['m7-colorbox','Renkli kutuyu kapat, aç','Bir kareye dokun; rengini ve harfini değiştir ya da Rastgele boya düğmesine bas. Oynat düğmesi kutuyu yavaş yavaş kapatır, sonra geri açar. Harfler hep kutunun dışında kalır. Kapatmadan önce sor: Hangi yüzler karşı karşıya gelecek? Kapanınca oklarla kutuyu karelerde sağa, sola, ileri ve geri devir. Her devirmeden önce sor: Şimdi hangi harf üste gelecek?',2]],
+    acinim:[['m7-cubenets','Küpün 11 açınımı','Galeriden bir açınım seç ve Katla düğmesine bas. Turuncu çizgi yüzün döndüğü menteşe ayrıtıdır; yerdeki kesikli iz, her yüzün açınımda nereden geldiğini gösterir. Adım adım kipinde yüzleri tek tek katla. Karşılıklı yüzler boyamasıyla hangi yüzlerin karşı karşıya geldiğini bul. Son olarak küp olmayan üç şekli dene: önce tahmin et, sonra katla.',1],['m7-prism','Kutunun kenarlarını değiştir','Bir ayrıtı değiştirirken yüzey alanına bak. Hangi iki yüz çifti etkileniyor? Alanı ve hacmi ayrı birimlerle oku.']],
+    hacimyorum:['m7-boxfill','Prizmayı birim küplerle doldur','Uzunluk, genişlik ve yüksekliği seç ya da rastgele prizma oluştur. Doldur düğmesiyle küpler sıra sıra, kat kat yerleşir. +1 sıra ve +1 kat düğmeleriyle durarak say: bir sırada kaç küp, bir katta kaç küp? Katları ayır kaydırıcısıyla katmanları birbirinden ayır. Sayıları gizleyip önce öğrencilere tahmin ettir.',1],
+    hacim:[['m7-boxfill','Doldurarak formülü bul','Bir kat, uzunluk × genişlik kadar küp alır; kat sayısı yüksekliktir. Bu yüzden hacim uzunluk × genişlik × yükseklik olur. Kesir düğmeleriyle prizmanın yarısını, çeyreğini ya da dörtte üçünü doldur ve kaç küp gerektiğini hesapla. Kesir tam sayı küp vermiyorsa ayrıtları değiştir.',1],['m7-prism','Hacim laboratuvarı','Uzunluğu iki katına çıkar. Diğer ayrıtlar sabitken hacmin nasıl değiştiğini izle. Sonra üç ayrıtı da iki katına çıkarmayı dene.']],
     analiz:['m7-stats','Verini incele','Kendi veri grubunu noktalı virgülle ayırarak yaz. Bir uç değer eklediğinde ortalama ve ortancanın nasıl değiştiğini karşılaştır.'],
     yorumlama:['m7-stats','İstatistik laboratuvarı','Önce 8; 10; 12, sonra 4; 10; 16 yaz. Ortalamalar aynı kalırken açıklığın ve ortalama mutlak sapmanın nasıl değiştiğini incele.'],
     yansima:['m7-mirror','Aynada hareket','Noktayı aynadan uzaklaştır. Görüntüsünün aynı uzaklığa gittiğini izle. Uzaklığı sıfıra indirince iki nokta üst üste gelir.'],
     insa:['m7-mirror','Orta dikmeyi keşfet','A ve A′ noktaları arasındaki parçaya bak. Ortadaki düşey doğru parçayı iki eş uzunluğa böler ve dik keser.']
   };
-  for(const t of root.MatCurricula[7].topics){const row=extra[t.id.slice(3)];if(row)t.slides.splice(t.slides.length-1,0,{sandbox:row[0],h:row[1],p:row[2]});}
+  for(const t of root.MatCurricula[7].topics){const v=extra[t.id.slice(3)];if(!v)continue;for(const row of Array.isArray(v[0])?v:[v])t.slides.splice(row[3]!=null?row[3]:t.slides.length-1,0,{sandbox:row[0],h:row[1],p:row[2]});}
 })(typeof window!=='undefined'?window:globalThis);

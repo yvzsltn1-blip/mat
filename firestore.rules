@@ -7,8 +7,29 @@ service cloud.firestore {
     }
     match /teachers/{uid} {
       allow read, write: if owner(uid);
+      // Sınıf yalnız aynı toplu yazımda çöp kutusuna konuyorsa silinebilir.
       match /classes/{classId} {
-        allow read, write: if owner(uid);
+        allow read, create, update: if owner(uid);
+        allow delete: if owner(uid)
+          && existsAfter(/databases/$(database)/documents/teachers/$(uid)/trash/$(classId))
+          && !("restoredAt" in getAfter(/databases/$(database)/documents/teachers/$(uid)/trash/$(classId)).data);
+      }
+      // Çöp kutusu: kayıt eklenir veya geri alındı diye işaretlenir; süresi kısaltılamaz.
+      // 30 gün (expireAt) dolmadan hiç kimse silemez; süresi dolanı uygulama açılışta temizler.
+      match /trash/{classId} {
+        function freshEntry() {
+          return !("restoredAt" in request.resource.data)
+            && request.resource.data.classId == classId
+            && request.resource.data.expireAt is timestamp
+            && request.resource.data.expireAt > request.time + duration.value(29, "d");
+        }
+        allow read: if owner(uid);
+        allow create: if owner(uid) && freshEntry();
+        allow update: if owner(uid) && (
+          ("restoredAt" in resource.data && freshEntry())
+          || (!("restoredAt" in resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["restoredAt"]))
+        );
+        allow delete: if owner(uid) && resource.data.expireAt < request.time;
       }
       // Turnuva kayıt defteri: uygulama yalnız ekler; silme yalnız Firebase konsolundan.
       match /tournamentLogs/{logId} {

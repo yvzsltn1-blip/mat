@@ -24,8 +24,10 @@
   const limit = () => current().mode === "duel" && match()?.overtime && !settings().eye ? Infinity : settings().seconds * 1000;
   // Kayıt defteri: ekranda gösterilmez, antrenmanda da tutulur; yönetici Firestore'dan okur.
   const log = (type, data = {}) => { const t = current(); if (t) ctx.log?.(t, {type, at: Date.now(), ...data}); };
-  const questionLog = q => ({prompt: q.prompt, answer: q.answer, unit: q.unit || "", topic: q.topic || "", kind: q.kind || "", eye: q.eye || ""});
+  const questionLog = q => ({prompt: q.prompt, answer: q.answer, unit: q.unit || "", topic: q.topic || "", kind: q.kind || "", eye: q.eye || "", views: q.views || ""});
   const answerLog = (t, side) => { const a = t.answers[side]; return a ? {given: t.drafts[side] ?? null, ...a} : {given: null, timeout: true}; };
+  // Görünümler bölümü yalnız 7. sınıf konularında açılır.
+  const grade7 = () => !!root.MatViewsQuiz && (ctx?.topics?.() || []).some(x => String(x.id).startsWith("m7-"));
   const deg = v => String(Math.round(v * 100) / 100).replace(".", ",") + "°";
   // Setup values the teacher entered last time (topics and each phase), kept in this browser.
   const STORE = "mat.tournament.setup";
@@ -40,6 +42,7 @@
       if (Number.isInteger(c.seconds) && c.seconds >= 5 && c.seconds <= 300) configs[key].seconds = c.seconds;
       if (["choice","number"].includes(c.format)) configs[key].format = c.format;
       configs[key].eye = !!c.eye;
+      configs[key].views = !!c.views && !c.eye && grade7();
     }
     return configs;
   }
@@ -50,6 +53,7 @@
   }
   // Step-by-step solution of the question just played, shown with the game's solution sheet.
   function solutionOf(q) {
+    if (q.views && root.MatViewsQuiz) return root.MatViewsQuiz.solution(q);
     if (q.eye) {
       const rule = {complement:"Tümler açıların ölçüleri toplamı 90°'dir.", supplement:"Bütünler açıların ölçüleri toplamı 180°'dir."}[q.eye];
       const steps = [{t:`Kırmızı kol ile siyah kol arasındaki açı ${q.deg}°'dir.`}];
@@ -122,6 +126,11 @@
       // The whole elimination gets one kind, so every student solves the same task; duels draw one per question.
       if (t.mode === "qualify") t.eyeKind ||= R.EYE_KINDS[Math.floor(Math.random() * R.EYE_KINDS.length)];
       t.q = R.eyeQuestion(t.mode === "qualify" ? t.eyeKind : R.EYE_KINDS[Math.floor(Math.random() * R.EYE_KINDS.length)]);
+    } else if (config.views && root.MatViewsQuiz) {
+      // Görünümler: yalnız küp yapısı soruları. Elemede herkes aynı türü çözer; maçta her soru türü karışık gelir.
+      const V = root.MatViewsQuiz, kinds = V.kindsFor(config.format, config.level);
+      if (t.mode === "qualify" && !kinds.includes(t.viewKind)) t.viewKind = kinds[Math.floor(Math.random() * kinds.length)];
+      t.q = V.question(t.mode === "qualify" ? t.viewKind : kinds[Math.floor(Math.random() * kinds.length)], config.level, config.format);
     } else try {
       let lock;
       if (t.mode === "qualify") {
@@ -279,7 +288,7 @@
     const t = current(), disabled = t.answers[side] ? "disabled" : "", draft = t.drafts[side] || "";
     let entry;
     if (q.kind === "mc") {
-      entry = `<input type="hidden" data-answer="${side}" value="${esc(draft)}"><div class="tr-choices" role="group" aria-label="Cevap seçenekleri">${q.choices.map((choice,i) => `<button type="button" class="tr-choice ${draft === String(choice) ? "selected" : ""}" data-choice="${i}" data-side="${side}" aria-pressed="${draft === String(choice)}" ${disabled}><b>${"ABCD"[i]}</b><span>${MatVisuals.angleMarks(esc(String(choice).replace(/(\d) (?=\d)/g, "$1\u00a0")))}</span></button>`).join("")}</div>`;
+      entry = `<input type="hidden" data-answer="${side}" value="${esc(draft)}"><div class="tr-choices" role="group" aria-label="Cevap seçenekleri">${q.choices.map((choice,i) => `<button type="button" class="tr-choice ${draft === String(choice) ? "selected" : ""}" data-choice="${i}" data-side="${side}" aria-pressed="${draft === String(choice)}" ${disabled}><b>${"ABCD"[i]}</b>${q.choiceHtml ? `<span class="tr-pic">${q.choiceHtml[choice] || ""}</span>` : `<span>${MatVisuals.angleMarks(esc(String(choice).replace(/(\d) (?=\d)/g, "$1\u00a0")))}</span>`}</button>`).join("")}</div>`;
     } else {
       // Keep the keypad stable: its keys must not reveal the answer's sign/type.
       const extra = t.topics.some(id => id.startsWith("m7-")) ? ["−",",","/"] : [];
@@ -288,14 +297,14 @@
     return `<form data-side="${side}" class="tr-answer"><h3>${name(id)}</h3>${entry}<button class="tr-confirm" ${disabled}>✓ Cevabı kontrol et</button><span data-feedback role="status">${disabled ? (q.eye ? "Tahminin alındı. Rakibin bekleniyor." : "Yanlış cevap. Rakibin yanıtı bekleniyor.") : ""}</span></form>`;
   }
   function settingsFields(configs) {
-    return `<div class="tr-phase-settings">${Object.entries(configs).sort(([a],[b]) => a === "qualify" ? -1 : b === "qualify" ? 1 : Number(b)-Number(a)).map(([key,c]) => `<fieldset data-phase="${key}" class="${c.eye ? "is-eye" : ""}"><legend>${R.phaseName(key)}</legend><label class="tr-eye"><input type="checkbox" name="eye_${key}" ${c.eye ? "checked" : ""}><span>🎯 Göz kararı</span><small>${key === "qualify" ? "Tümleyen, bütünleyen veya açı tahmini · herkese aynı tür" : "Tümleyen, bütünleyen, açı tahmini karışık"}</small></label><div class="tr-setting-row"><label>Soru seviyesi<select name="level_${key}">${R.levels.map((label,i) => `<option value="${i+1}" ${c.level === i+1 ? "selected" : ""}>${label}</option>`).join("")}</select></label><label>Süre (sn)<input name="seconds_${key}" type="number" value="${c.seconds}" min="5" max="300" required></label><label>Cevap biçimi<select name="format_${key}"><option value="number" ${c.format !== "choice" ? "selected" : ""}>Sayı gir · tuş takımı</option><option value="choice" ${c.format === "choice" ? "selected" : ""}>4 şıklı test</option></select></label></div></fieldset>`).join("")}</div>`;
+    return `<div class="tr-phase-settings">${Object.entries(configs).sort(([a],[b]) => a === "qualify" ? -1 : b === "qualify" ? 1 : Number(b)-Number(a)).map(([key,c]) => `<fieldset data-phase="${key}" class="${c.eye ? "is-eye" : ""}${c.views ? " is-views" : ""}"><legend>${R.phaseName(key)}</legend><label class="tr-eye"><input type="checkbox" name="eye_${key}" ${c.eye ? "checked" : ""}><span>🎯 Göz kararı</span><small>${key === "qualify" ? "Tümleyen, bütünleyen veya açı tahmini · herkese aynı tür" : "Tümleyen, bütünleyen, açı tahmini karışık"}</small></label>${grade7() ? `<label class="tr-eye tr-views"><input type="checkbox" name="views_${key}" ${c.views ? "checked" : ""}><span>🧊 Görünümler</span><small>${key === "qualify" ? "Küp yapılarının görünümleri · herkese aynı tür" : "Görünümü bul, kaç kare, kaç küp karışık"}</small></label>` : ""}<div class="tr-setting-row"><label>Soru seviyesi<select name="level_${key}">${R.levels.map((label,i) => `<option value="${i+1}" ${c.level === i+1 ? "selected" : ""}>${label}</option>`).join("")}</select></label><label>Süre (sn)<input name="seconds_${key}" type="number" value="${c.seconds}" min="5" max="300" required></label><label>Cevap biçimi<select name="format_${key}"><option value="number" ${c.format !== "choice" ? "selected" : ""}>Sayı gir · tuş takımı</option><option value="choice" ${c.format === "choice" ? "selected" : ""}>4 şıklı test</option></select></label></div></fieldset>`).join("")}</div>`;
   }
   function readSettings(form, configs) {
     const updated = {};
     for (const key of Object.keys(configs)) {
       const level = Number(form.elements[`level_${key}`].value), duration = Number(form.elements[`seconds_${key}`].value);
       if (!Number.isInteger(level) || level < 1 || level > R.levels.length || !Number.isInteger(duration) || duration < 5 || duration > 300) return null;
-      updated[key] = {level, seconds:duration, format:form.elements["format_" + key]?.value === "choice" ? "choice" : "number", eye:!!form.elements["eye_" + key]?.checked};
+      updated[key] = {level, seconds:duration, format:form.elements["format_" + key]?.value === "choice" ? "choice" : "number", eye:!!form.elements["eye_" + key]?.checked, views:!form.elements["eye_" + key]?.checked && !!form.elements["views_" + key]?.checked};
     }
     return updated;
   }
@@ -317,7 +326,7 @@
   }
   function paintSetup() {
     const all = ctx.students(), players = all.filter(p => !excluded.has(p.id)), cut = R.bracketSize(players.length);
-    host.innerHTML = `<section class="tr-hero tr-hero-compact"><div><button type="button" class="soft tr-hall-back" data-t="hall">← Şampiyonlar Kürsüsü</button><span class="tr-kicker">SINIFIN BÜYÜK BULUŞMASI</span><h1>Şampiyonlar Turnuvası <span>✦</span></h1><p>Keşfet. Eşleş. Kapış. Yıldızını kazan.</p></div><div class="tr-steps"><span>01 · ${players.length === cut ? "Doğrudan kura" : "Hız elemeleri"}</span><span>02 · Üç soruluk maç</span><span>03 · Beraberlikte uzatma</span><span>★ × 3 = 🏆</span></div></section><div class="tr-setup"><section class="tr-card"><h2>Turnuvayı hazırla</h2><form data-setup>${topicRange()}<p class="tr-format-note">${players.length < 2 ? "En az iki öğrenci gerekir." : players.length === cut ? `${players.length} öğrenci · Eleme yok. Doğrudan ${R.phaseName(String(cut)).toLocaleLowerCase("tr")} kurası.` : `${players.length} öğrenci · İlk ${cut} ilerler, ${players.length-cut} öğrenci elenir.`}</p>${settingsFields(withRemembered(R.defaults(players.length)))}<p class="fine">Göz kararı işaretli turda öğrenciler açıyı tahmin edip derece yazar; gerçeğe en yakın olan önde olur, fark eşitse hızlı olan geçer.</p><p class="fine">Elemede önce doğruluk, sonra 0,01 saniye hassasiyetinde süre sıralanır. Yanlış/boş cevaplar sona kalır. Tam eşitlikte başlangıç kurası geçerlidir.</p><p class="fine">Maçta 2 puana ulaşan hemen kazanır. Yanlış/boş sorular dahil 3 soru sonunda önde olan ilerler. Beraberlikte süre sınırı kalkar; ilk doğru cevap kazanır. İki yanlış olursa yeni uzatma sorusu açılır.</p>${ctx.practice() ? '<p class="note">Antrenman açık: yıldız ve kupa verilmez.</p>' : ""}<button class="solid big" ${players.length < 2 ? "disabled" : ""}>Turnuvayı başlat →</button><p data-message role="alert"></p></form></section><section class="tr-card"><h2>Katılımcılar <small>${players.length}${players.length < all.length ? ` / ${all.length}` : ""}</small></h2><div class="tr-roster tr-pick">${all.map(p => `<label class="${excluded.has(p.id) ? "tr-out" : ""}"><input type="checkbox" data-roster="${esc(p.id)}" ${excluded.has(p.id) ? "" : "checked"}><span>${esc(p.name)}</span><b>★ ${p.tournamentStars || 0} · 🏆 ${Math.floor((p.tournamentStars || 0)/3)}</b></label>`).join("") || "Sınıf yönetiminden öğrenci ekleyin."}</div><p class="fine">Sınıfta olmayan öğrencinin işaretini kaldırarak onu turnuvadan çıkarın. Yoklamada bulunmayan öğrenciler zaten katılmaz. Her 3 şampiyonluk yıldızı bir kupa kazandırır.</p></section></div>`;
+    host.innerHTML = `<section class="tr-hero tr-hero-compact"><div><button type="button" class="soft tr-hall-back" data-t="hall">← Şampiyonlar Kürsüsü</button><span class="tr-kicker">SINIFIN BÜYÜK BULUŞMASI</span><h1>Şampiyonlar Turnuvası <span>✦</span></h1><p>Keşfet. Eşleş. Kapış. Yıldızını kazan.</p></div><div class="tr-steps"><span>01 · ${players.length === cut ? "Doğrudan kura" : "Hız elemeleri"}</span><span>02 · Üç soruluk maç</span><span>03 · Beraberlikte uzatma</span><span>★ × 3 = 🏆</span></div></section><div class="tr-setup"><section class="tr-card"><h2>Turnuvayı hazırla</h2><form data-setup>${topicRange()}<p class="tr-format-note">${players.length < 2 ? "En az iki öğrenci gerekir." : players.length === cut ? `${players.length} öğrenci · Eleme yok. Doğrudan ${R.phaseName(String(cut)).toLocaleLowerCase("tr")} kurası.` : `${players.length} öğrenci · İlk ${cut} ilerler, ${players.length-cut} öğrenci elenir.`}</p>${settingsFields(withRemembered(R.defaults(players.length)))}${grade7() ? '<p class="fine">🧊 Görünümler işaretli turda yalnız küp yapısı soruları gelir: görünümü bul (4 şıklı biçimde), görünümde kaç kare ve kaç küp. Soru seviyesi yapının büyüklüğünü belirler.</p>' : ""}<p class="fine">Göz kararı işaretli turda öğrenciler açıyı tahmin edip derece yazar; gerçeğe en yakın olan önde olur, fark eşitse hızlı olan geçer.</p><p class="fine">Elemede önce doğruluk, sonra 0,01 saniye hassasiyetinde süre sıralanır. Yanlış/boş cevaplar sona kalır. Tam eşitlikte başlangıç kurası geçerlidir.</p><p class="fine">Maçta 2 puana ulaşan hemen kazanır. Yanlış/boş sorular dahil 3 soru sonunda önde olan ilerler. Beraberlikte süre sınırı kalkar; ilk doğru cevap kazanır. İki yanlış olursa yeni uzatma sorusu açılır.</p>${ctx.practice() ? '<p class="note">Antrenman açık: yıldız ve kupa verilmez.</p>' : ""}<button class="solid big" ${players.length < 2 ? "disabled" : ""}>Turnuvayı başlat →</button><p data-message role="alert"></p></form></section><section class="tr-card"><h2>Katılımcılar <small>${players.length}${players.length < all.length ? ` / ${all.length}` : ""}</small></h2><div class="tr-roster tr-pick">${all.map(p => `<label class="${excluded.has(p.id) ? "tr-out" : ""}"><input type="checkbox" data-roster="${esc(p.id)}" ${excluded.has(p.id) ? "" : "checked"}><span>${esc(p.name)}</span><b>★ ${p.tournamentStars || 0} · 🏆 ${Math.floor((p.tournamentStars || 0)/3)}</b></label>`).join("") || "Sınıf yönetiminden öğrenci ekleyin."}</div><p class="fine">Sınıfta olmayan öğrencinin işaretini kaldırarak onu turnuvadan çıkarın. Yoklamada bulunmayan öğrenciler zaten katılmaz. Her 3 şampiyonluk yıldızı bir kupa kazandırır.</p></section></div>`;
   }
   // Hall of champions: most titles (top 5, shared ranks on equal stars) and, smaller, the latest champion.
   function paintHall() {
@@ -350,12 +359,12 @@
     if (t.view === "bracket") body = bracket(t);
     else if (t.view === "settings") body = `<section class="tr-card"><h2>Aşama ayarları</h2><p class="fine">Değişiklikler sonraki sorudan itibaren uygulanır.</p><form data-settings>${settingsFields(t.settings)}<button class="solid">Ayarları kaydet</button>${button("settings-cancel","Geri dön")}<p data-settings-message role="alert"></p></form></section>`;
     else if (["ready","result"].includes(t.stage)) {
-      body = `<section class="tr-card tr-center"><p role="status">${esc(t.message || "")}</p><h2>${t.mode === "qualify" ? `${name(t.players[t.results.length].id)}, sıra sende!` : m.ids.map(name).join(" <span>⚔</span> ")}</h2><p>${t.mode === "qualify" ? `${t.results.length+1} / ${t.players.length} öğrenci` : `Skor ${m.scores.join(" – ")} · ${m.overtime ? "Süresiz uzatma · İlk doğru cevap kazanır" : `Soru ${m.questions+1}/3`}`}</p><p class="fine">${config.eye ? "🎯 Göz kararı" : R.levels[config.level-1]} · ${m?.overtime && !config.eye ? "Süre sınırı yok" : config.seconds + " saniye"}</p><div class="tr-result-actions">${t.stage === "result" ? solutionButton(t) : ""}${button("question","Hazırım · Soruyu aç")}</div></section>`;
+      body = `<section class="tr-card tr-center"><p role="status">${esc(t.message || "")}</p><h2>${t.mode === "qualify" ? `${name(t.players[t.results.length].id)}, sıra sende!` : m.ids.map(name).join(" <span>⚔</span> ")}</h2><p>${t.mode === "qualify" ? `${t.results.length+1} / ${t.players.length} öğrenci` : `Skor ${m.scores.join(" – ")} · ${m.overtime ? "Süresiz uzatma · İlk doğru cevap kazanır" : `Soru ${m.questions+1}/3`}`}</p><p class="fine">${config.eye ? "🎯 Göz kararı" : config.views ? "🧊 Görünümler · " + R.levels[config.level-1] : R.levels[config.level-1]} · ${m?.overtime && !config.eye ? "Süre sınırı yok" : config.seconds + " saniye"}</p><div class="tr-result-actions">${t.stage === "result" ? solutionButton(t) : ""}${button("question","Hazırım · Soruyu aç")}</div></section>`;
     } else if (["question","paused"].includes(t.stage)) {
       if (t.stage === "paused") body = `<section class="tr-card tr-center"><h2>Turnuva duraklatıldı</h2><p>Süreniz, yazdığınız cevap ve cevap haklarınız korunuyor.</p>${button("resume","Devam et")}</section>`;
       else {
         const cap = limit(), remaining = Math.max(0, cap - (timer ? elapsed() : t.elapsed || 0));
-        body = `<section class="tr-card tr-question-card ${t.mode === "duel" ? "tr-duel-question" : "tr-single-question"}"><div class="tr-question-head"><span>${R.phaseName(phaseKey())} · ${t.mode === "qualify" ? `${t.results.length+1}/${t.players.length}` : m.overtime ? "UZATMA" : `Soru ${m.questions+1}/3`}<small>${t.q.eye ? "🎯 Göz kararı · " + R.EYE_NAMES[t.q.eye] : R.levels[config.level-1]}${t.topics.length > 1 && !t.q.eye ? " · " + esc(topicTitle(t.q.topic)) : ""}${m ? " · Skor " + m.scores.join(" : ") : ""}</small></span><b data-clock>${cap === Infinity ? "∞ Süresiz" : seconds(remaining)}</b>${button("pause","Duraklat")}</div><div class="tr-question-main"><h2 class="tr-prompt">${MatVisuals.angleMarks(esc(t.q.prompt))}</h2><div class="tr-figure">${t.q.scene?.html || ""}</div></div><div class="tr-answers">${(t.mode === "qualify" ? [t.players[t.results.length].id] : m.ids).map((id,i) => answerPanel(id,i,t.q)).join("")}</div></section>`;
+        body = `<section class="tr-card tr-question-card ${t.mode === "duel" ? "tr-duel-question" : "tr-single-question"}"><div class="tr-question-head"><span>${R.phaseName(phaseKey())} · ${t.mode === "qualify" ? `${t.results.length+1}/${t.players.length}` : m.overtime ? "UZATMA" : `Soru ${m.questions+1}/3`}<small>${t.q.eye ? "🎯 Göz kararı · " + R.EYE_NAMES[t.q.eye] : t.q.views ? "🧊 Görünümler · " + (root.MatViewsQuiz?.NAMES[t.q.views] || "") : R.levels[config.level-1]}${t.topics.length > 1 && !t.q.eye && !t.q.views ? " · " + esc(topicTitle(t.q.topic)) : ""}${m ? " · Skor " + m.scores.join(" : ") : ""}</small></span><b data-clock>${cap === Infinity ? "∞ Süresiz" : seconds(remaining)}</b>${button("pause","Duraklat")}</div><div class="tr-question-main"><h2 class="tr-prompt">${MatVisuals.angleMarks(esc(t.q.prompt))}</h2><div class="tr-figure">${t.q.scene?.html || ""}</div></div><div class="tr-answers">${(t.mode === "qualify" ? [t.players[t.results.length].id] : m.ids).map((id,i) => answerPanel(id,i,t.q)).join("")}</div></section>`;
       }
     } else if (t.stage === "ranking") {
       body = standings(t);
@@ -465,7 +474,12 @@
           form.querySelector("[data-topic-summary]").textContent=topicSummary(chosenTopics(form));
           return;
         }
-        if(/^eye_/.test(e.target.name||""))e.target.closest("fieldset")?.classList.toggle("is-eye",e.target.checked);
+        if(/^(eye|views)_/.test(e.target.name||"")){
+          // Göz kararı ve Görünümler aynı turda birlikte seçilemez.
+          const fs=e.target.closest("fieldset"),other=fs?.querySelector?.(`[name^="${e.target.name.startsWith("eye_")?"views_":"eye_"}"]`);
+          if(e.target.checked&&other)other.checked=false;
+          fs?.classList.toggle("is-eye",!!fs.querySelector?.('[name^="eye_"]')?.checked);fs?.classList.toggle("is-views",!!fs.querySelector?.('[name^="views_"]')?.checked);
+        }
         const setupForm=e.target.closest("[data-setup]");if(setupForm && !current())rememberForm(setupForm,withRemembered(R.defaults(entrants().length)));
         const box=e.target.closest("[data-roster]");if(!box||current())return;
         if(box.checked)excluded.delete(box.dataset.roster);else excluded.add(box.dataset.roster);

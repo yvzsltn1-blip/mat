@@ -522,3 +522,23 @@ body.tournament-hall #tournamentRoot { flex: 1; min-width: 0; min-height: 0; con
   .tr-hall, .tr-hall *, .tr-hall-confetti { animation: none !important; }
   .tr-hall-confetti, .tr-hall-fx i { display: none; }
 }
+
+/* Görünümler (7. sınıf): küp yapısı soruları — resimli şıklar ve 3B yapı */
+.tr-phase-settings .tr-views { margin-top: 0; }
+.tr-phase-settings .is-views .tr-views span { color: var(--ph); }
+.tr-choice > span.tr-pic { display: flex; justify-content: center; align-items: center; overflow: visible; white-space: normal; }
+.tr-choice > span.tr-pic svg { display: block; height: clamp(54px, 11vh, 120px); width: auto; max-width: 100%; }
+.tr-figure:has(svg.vq-iso) { max-width: 640px; max-height: none; }
+.tr-figure svg.vq-iso, .tr-figure svg.vq-map { width: auto; max-width: 100%; height: clamp(170px, 38vh, 340px); max-height: none; display: block; margin: 0 auto; }
+body.is-fs.tournament-question .tr-figure > svg.vq-iso, body.is-fs.tournament-question .tr-figure > svg.vq-map { width: auto; height: 100%; }
+.sol-fig svg.vq-view { height: 90px; width: auto; max-width: 100%; }
+.sol-scene svg.vq-iso, .sol-scene svg.vq-map { max-height: 220px; width: auto; max-width: 100%; display: block; margin: 0 auto; }
+/* "En çok kaç küp?" sorusu: önden, sağdan, üstten görünümler yan yana */
+.vq-trio { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 14px 26px; }
+.vq-trio figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.vq-trio figcaption { font-weight: 900; color: #3a2d63; font-size: 15px; }
+.vq-trio figcaption small { font-weight: 700; color: #7a6c96; }
+.vq-trio { --vq-cell: clamp(16px, 3.6vh, 30px); }
+.vq-trio svg { width: auto; max-width: 100%; }
+.tr-figure:has(.vq-trio) { max-width: 760px; }
+.sol-fig svg.vq-map { height: 150px; width: auto; max-width: 100%; }

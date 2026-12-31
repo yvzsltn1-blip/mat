@@ -721,6 +721,8 @@
   function html(kind, preset) {
     const spec = specs[kind];
     if (!spec) return "";
+    // 7. sınıf "hacmi küplerle görmek": 3B laboratuvar yüklüyse onu kullan (boxfill.js).
+    if (kind === "im-layers" && root.MatLayers3D) return root.MatLayers3D.html(preset);
     const v = normalize(spec, preset || {});
     const demo = spec.demo ? `<div class="im-demo"><button type="button" class="soft" data-im-demo="1">▶ İzle: kendisi oynasın</button></div>` : "";
     return `<div class="im-lab" data-imagine="${kind}"><p class="im-instruction">${spec.instruction}</p><div class="im-controls">${controlHtml(spec, v)}</div>${demo}<div data-im-output></div></div>`;
